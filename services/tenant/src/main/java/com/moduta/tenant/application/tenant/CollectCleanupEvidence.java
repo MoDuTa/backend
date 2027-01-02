@@ -1,6 +1,8 @@
 package com.moduta.tenant.application.tenant;
 
 import static com.moduta.tenant.application.tenant.CleanupEvidenceHistory.*;
+import static com.moduta.tenant.application.tenant.CleanupLog.Reason.*;
+import static com.moduta.tenant.application.tenant.CleanupLog.Task.*;
 import static com.moduta.tenant.application.tenant.CleanupQueries.*;
 import static com.moduta.tenant.application.tenant.MigrationEvidence.*;
 
@@ -10,9 +12,7 @@ import com.moduta.tenant.application.port.CleanupPort.End;
 import com.moduta.tenant.application.port.CleanupPort.Proof;
 import java.time.*;
 import java.util.*;
-import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -23,7 +23,6 @@ import tools.jackson.databind.json.JsonMapper;
 /** F-TNT-12 정리 확인. 완료일은 고정하고 대상별 최신 시도만 승인 근거가 되게 한다. */
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class CollectCleanupEvidence {
     private final Optional<CleanupPort> provider;
     private final CleanupEvidenceHistory history;
@@ -37,20 +36,23 @@ public class CollectCleanupEvidence {
         if (TransactionSynchronizationManager.isActualTransactionActive())
             throw new IllegalStateException("증빙 조회는 트랜잭션 밖에서 시작해야 합니다");
         for (String id : tenantId == null ? history.waiting() : List.of(tenantId)) {
+            var log = new CleanupLog(id);
             try {
                 var attempt = transaction.execute(s -> history.begin(id));
-                attempt.ifPresent(a -> verify(provider.get(), a, tenantId != null));
+                attempt.ifPresent(a -> verify(provider.get(), a, tenantId != null, log));
             } catch (RuntimeException unavailable) {
-                log.warn("F-TNT-12 지자체 {} 증빙 수집 보류, 다음 회차에 재확인", id);
+                log.report(EVIDENCE, INTERNAL_ERROR);
             }
         }
     }
 
-    private void verify(CleanupPort port, Attempt a, boolean force) {
+    private void verify(CleanupPort port, Attempt a, boolean force, CleanupLog log) {
         var end = a.area().end();
+        log.identify(end);
         String tenant = end.tenantId();
-        var mileage = attempt(() -> cutoff(a.area(), read(() -> port.mileage(tenant)), false));
-        var statistics = attempt(() -> cutoff(a.area(), read(() -> port.statistics(tenant)), true));
+        var mileage = log.attempt(MILEAGE_CUTOFF, () -> cutoff(a.area(), read(() -> port.mileage(tenant)), false));
+        var statistics =
+                log.attempt(STATISTICS_CUTOFF, () -> cutoff(a.area(), read(() -> port.statistics(tenant)), true));
         boolean active = transaction.execute(s -> {
             if (!history.current(a)) return false;
             history.finish(
@@ -64,25 +66,31 @@ public class CollectCleanupEvidence {
         });
         if (!active) return;
         // 보존 확인을 끝까지 대기 상태로 두어 동일성 대조 중에는 승인할 수 없게 한다.
-        var handover = attempt(() -> manual(end, read(() -> port.handover(end))));
-        var preserve = attempt(() -> manual(end, read(() -> port.preservation(end))));
+        var handover = log.attempt(HANDOVER, () -> manual(end, read(() -> port.handover(end))));
+        var preserve = log.attempt(PRESERVE, () -> manual(end, read(() -> port.preservation(end))));
+        var data = MigrationEvidence.load(port, end, log);
+        if (data == null) {
+            failHandover(a, preserve, handover);
+            return;
+        }
         try {
-            var data = MigrationEvidence.load(port, end);
             var plan = transaction.execute(s -> history.prepare(a, data, force, handover));
             if (plan.isEmpty()) return;
             Batch batch = plan.get();
             Map<Target, String> results = new HashMap<>();
             batch.readbacks().forEach((target, id) -> {
-                var result = attempt(() -> json.writeValueAsString(MigrationEvidence.query(
-                        port,
-                        clock,
-                        end,
-                        target,
-                        Objects.requireNonNull(data.lists().get(target)))));
+                var result = log.attempt(
+                        target.operation(),
+                        () -> json.writeValueAsString(MigrationEvidence.query(
+                                port,
+                                clock,
+                                end,
+                                target,
+                                Objects.requireNonNull(data.lists().get(target)))));
                 if (result != null) results.put(target, result);
             });
             // 조회 중 범위·명단이 바뀌면 섞인 자료를 확정하지 않는다.
-            var latest = attempt(() -> MigrationEvidence.load(port, end));
+            var latest = MigrationEvidence.load(port, end, log);
             transaction.executeWithoutResult(s -> {
                 if (!history.current(a, batch)) return;
                 history.finish(a, a.preservation().orElseThrow(), preserve, null);
@@ -94,6 +102,7 @@ public class CollectCleanupEvidence {
                                     data.accounts().get(scope),
                                     latest.accounts().get(scope)))
                         history.recordAccount(
+                                log,
                                 a,
                                 id,
                                 scope,
@@ -111,43 +120,60 @@ public class CollectCleanupEvidence {
                                         ? results.get(target)
                                         : null,
                                 null));
-                if (latest != null && !data.equals(latest)) history.changed(a, accounts, data, latest);
+                if (latest != null && !data.equals(latest)) {
+                    if (!data.accounts().equals(latest.accounts())) log.report(ACCOUNT_PROOF, MISMATCH);
+                    if (!data.lists().equals(latest.lists())) log.report(MIGRATION_LIST, MISMATCH);
+                    history.changed(a, accounts, data, latest);
+                }
                 history.handover(a, handover, data.equals(latest) ? history.scopes(a, data) : null);
             });
-        } catch (RuntimeException invalid) {
-            transaction.executeWithoutResult(s -> {
-                if (!history.current(a)) return;
-                history.finish(a, a.preservation().orElseThrow(), preserve, null);
-                history.handover(a, handover, null);
-            });
-            log.warn("F-TNT-12 지자체 {} 인수·이관 대조 보류", tenant);
+        } catch (Rejected mismatch) {
+            log.report(MIGRATION_LIST, mismatch.reason);
+            failHandover(a, preserve, handover);
+        } catch (RuntimeException internal) {
+            log.report(EVIDENCE, INTERNAL_ERROR);
+            failHandover(a, preserve, handover);
         }
     }
 
-    private static <T> @Nullable T attempt(Supplier<T> call) {
-        try {
-            return call.get();
-        } catch (RuntimeException unavailable) {
-            return null;
-        }
+    private void failHandover(Attempt a, @Nullable String preserve, @Nullable String handover) {
+        transaction.executeWithoutResult(s -> {
+            if (!history.current(a)) return;
+            history.finish(a, a.preservation().orElseThrow(), preserve, null);
+            history.handover(a, handover, null);
+        });
     }
 
     private String manual(End end, Proof proof) {
+        required(proof.end() != null && proof.reference() != null);
         require(end.equals(proof.end()) && proof.verified() && proof.reference().matches("[A-Za-z0-9._-]{1,100}"));
         return json.writeValueAsString(List.of(end.endAppliedNo(), proof.reference()));
     }
 
     private String cutoff(Area area, JsonNode data, boolean statistics) {
         require(text(data, "tenantId").equals(area.end().tenantId()));
+        boolean completed = yes(data, statistics ? "isAllCompleted" : "isCompleted");
         JsonNode row = data;
         if (statistics) {
             var sources = data.path("sources");
-            require(yes(data, "isAllCompleted") && sources.isArray() && sources.size() == 1);
+            require(sources.isArray() && sources.size() == 1);
             row = sources.path(0);
             require("RENTAL".equals(text(row, "sourceService")));
-        } else require(yes(data, "isCompleted") && number(row, "noResponseDays") == 0);
-        require("COMPLETED".equals(text(row, "scopeStatus"))
-                && number(row, "pendingCount") == 0
+        }
+        var status = text(row, "scopeStatus");
+        long pending = number(row, "pendingCount");
+        long noResponseDays = statistics ? 0 : number(row, "noResponseDays");
+        if (!completed && "NO_RESPONSE".equals(status)) throw new Rejected(NO_RESPONSE);
+        if (!completed && "ACTIVE".equals(status)) {
+            require(row.path("closedAt").isNull()
+                    && (row.path("closingDate").isNull()
+                            || area.deadline().equals(LocalDate.parse(text(row, "closingDate")))));
+            throw new Rejected(noResponseDays > 0 ? NO_RESPONSE : REMAINING);
+        }
+        require(completed
+                && "COMPLETED".equals(status)
+                && noResponseDays == 0
+                && pending == 0
                 && area.deadline().equals(LocalDate.parse(text(row, "closingDate")))
                 && !LocalDate.parse(text(row, "lastDoneDate")).isBefore(area.deadline()));
         var closed = OffsetDateTime.parse(text(row, "closedAt")).toInstant();

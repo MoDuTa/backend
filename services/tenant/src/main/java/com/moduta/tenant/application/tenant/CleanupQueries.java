@@ -1,5 +1,6 @@
 package com.moduta.tenant.application.tenant;
 
+import com.moduta.tenant.application.tenant.CleanupLog.Reason;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
 import tools.jackson.databind.JsonNode;
@@ -23,27 +24,48 @@ final class CleanupQueries {
     }
 
     static <T> T read(Supplier<T> query) {
-        return start(query).join();
+        return await(start(query));
+    }
+
+    static <T> T await(CompletableFuture<T> query) {
+        T value = query.join();
+        if (value == null) throw new Rejected(Reason.NO_RESPONSE);
+        return value;
+    }
+
+    static final class Rejected extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+        final Reason reason;
+
+        Rejected(Reason reason) {
+            super(reason.name());
+            this.reason = reason;
+        }
     }
 
     static void require(boolean valid) {
-        if (!valid) throw new IllegalArgumentException("정리 확인 자료 누락 또는 불일치");
+        if (!valid) throw new Rejected(Reason.MISMATCH);
+    }
+
+    static void required(boolean valid) {
+        if (!valid) throw new Rejected(Reason.INVALID_RESPONSE);
     }
 
     static String text(JsonNode data, String field) {
         JsonNode value = data.path(field);
-        require(value.isString() && !value.asString().isBlank());
+        required(value.isString() && !value.asString().isBlank());
         return value.asString();
     }
 
     static long number(JsonNode data, String field) {
         JsonNode n = data.path(field);
-        require(n.isIntegralNumber() && n.canConvertToLong() && n.asLong() >= 0 && n.asLong() <= 9007199254740991L);
+        required(n.isIntegralNumber() && n.canConvertToLong() && n.asLong() >= 0 && n.asLong() <= 9007199254740991L);
         return n.asLong();
     }
 
     static boolean yes(JsonNode data, String field) {
         var n = data.path(field);
-        return n.isBoolean() && n.asBoolean();
+        required(n.isBoolean());
+        return n.asBoolean();
     }
 }

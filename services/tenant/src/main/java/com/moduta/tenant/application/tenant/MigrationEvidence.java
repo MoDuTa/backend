@@ -1,5 +1,6 @@
 package com.moduta.tenant.application.tenant;
 
+import static com.moduta.tenant.application.tenant.CleanupLog.Task.*;
 import static com.moduta.tenant.application.tenant.CleanupQueries.*;
 
 import com.moduta.common.persistence.DatabaseTime;
@@ -7,6 +8,7 @@ import com.moduta.tenant.application.port.CleanupPort;
 import com.moduta.tenant.application.port.CleanupPort.End;
 import java.time.*;
 import java.util.*;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -62,11 +64,13 @@ record MigrationEvidence(Map<Scope, Account> accounts, Map<Target, Pending> list
 
         JsonNode results(CleanupPort port, String tenant, List<String> ids) {
             return switch (this) {
-                case BILLING_SUCCESSION -> port.successionResults(tenant, ids);
-                case RENTAL_HISTORY -> port.rentalResults(tenant, ids).path("items");
-                case PAYMENT_HISTORY -> port.paymentResults(tenant, ids).path("items");
+                case BILLING_SUCCESSION -> read(() -> port.successionResults(tenant, ids));
+                case RENTAL_HISTORY ->
+                    read(() -> port.rentalResults(tenant, ids)).path("items");
+                case PAYMENT_HISTORY ->
+                    read(() -> port.paymentResults(tenant, ids)).path("items");
                 case MILEAGE_MIGRATION, MILEAGE_ADJUSTMENT -> {
-                    var response = port.mileageResults(tenant, work, ids);
+                    var response = read(() -> port.mileageResults(tenant, work, ids));
                     require(work.equals(text(response, "requestType")));
                     yield response.path("results");
                 }
@@ -92,13 +96,23 @@ record MigrationEvidence(Map<Scope, Account> accounts, Map<Target, Pending> list
             long tenantEndedUnsentCount,
             List<Result> results) {}
 
-    static MigrationEvidence load(CleanupPort port, End end) {
+    static @Nullable MigrationEvidence load(CleanupPort port, End end, CleanupLog log) {
         var integration = start(() -> port.integration(end));
         var account = start(() -> port.account(end));
-        var regional = integration.join();
-        var left = scopes(end, regional);
-        var right = scopes(end, account.join());
-        require(left.keySet().equals(right.keySet()));
+        var regional = log.attempt(INTEGRATION, () -> await(integration));
+        var right = log.attempt(ACCOUNT, () -> scopes(end, await(account)));
+        if (regional == null) return null;
+        var left = log.attempt(INTEGRATION, () -> scopes(end, regional));
+        if (left == null || right == null) return null;
+        if (!left.keySet().equals(right.keySet())) {
+            log.report(ACCOUNT_PROOF, CleanupLog.Reason.MISMATCH);
+            return null;
+        }
+        return log.attempt(MIGRATION_LIST, () -> assemble(regional, left, right));
+    }
+
+    private static MigrationEvidence assemble(
+            JsonNode regional, Map<Scope, JsonNode> left, Map<Scope, JsonNode> right) {
         Map<Scope, Account> accounts = new LinkedHashMap<>();
         left.forEach((scope, row) -> accounts.put(
                 scope,
@@ -109,8 +123,14 @@ record MigrationEvidence(Map<Scope, Account> accounts, Map<Target, Pending> list
         Map<Operation, Set<String>> seen = new EnumMap<>(Operation.class);
         for (var list : pending) {
             var scope = Scope.of(list);
-            var source = Objects.requireNonNull(accounts.get(scope));
-            var op = Operation.valueOf(text(list, "operation"));
+            var source = accounts.get(scope);
+            if (source == null) throw new Rejected(CleanupLog.Reason.MISMATCH);
+            Operation op;
+            try {
+                op = Operation.valueOf(text(list, "operation"));
+            } catch (IllegalArgumentException invalid) {
+                throw new Rejected(CleanupLog.Reason.INVALID_RESPONSE);
+            }
             var target = new Target(scope, op);
             var version = number(list, "listVersion");
             var array = list.path("requestIds");
@@ -123,7 +143,12 @@ record MigrationEvidence(Map<Scope, Account> accounts, Map<Target, Pending> list
                         && id.length() <= 40
                         && seen.computeIfAbsent(op, k -> new HashSet<>()).add(id));
                 if (op == Operation.BILLING_SUCCESSION) {
-                    var uuid = UUID.fromString(id);
+                    UUID uuid;
+                    try {
+                        uuid = UUID.fromString(id);
+                    } catch (IllegalArgumentException invalid) {
+                        throw new Rejected(CleanupLog.Reason.INVALID_RESPONSE);
+                    }
                     require(uuid.version() == 7
                             && uuid.variant() == 2
                             && uuid.toString().equals(id));
@@ -187,7 +212,7 @@ record MigrationEvidence(Map<Scope, Account> accounts, Map<Target, Pending> list
         // API-ITG-10과 Tenant 3.5의 분할 제안. 원본 요청이나 응답 상세는 남기지 않는다.
         for (int from = 0; from < ids.size(); from += 100) {
             var batch = ids.subList(from, Math.min(ids.size(), from + 100));
-            var rows = read(() -> op.results(port, end.tenantId(), batch));
+            var rows = op.results(port, end.tenantId(), batch);
             require(rows.isArray() && rows.size() == batch.size());
             String at = clock.now().toString();
             var remaining = new HashSet<>(batch);

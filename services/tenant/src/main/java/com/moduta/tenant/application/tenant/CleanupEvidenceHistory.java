@@ -295,7 +295,7 @@ class CleanupEvidenceHistory {
                 .update();
     }
 
-    void recordAccount(Attempt a, long id, Scope scope, Account account) {
+    void recordAccount(CleanupLog log, Attempt a, long id, Scope scope, Account account) {
         var end = a.area().end();
         var local = account.regional();
         var central = account.central();
@@ -320,6 +320,7 @@ class CleanupEvidenceHistory {
                 UPDATE decommission_check_history SET status=CASE WHEN accepted AND verified THEN 'PASS' ELSE 'FAIL' END,
                   is_handover_verified=accepted,is_list_verified=verified,checked_at=?,handover_count=?,list_version=greatest(list_version,?),
                   guidance_count=?,evidence_ref=? FROM proof WHERE tenant_id=? AND check_id=? AND status='PENDING'
+                RETURNING status
                 """)
                     .params(
                             local.toString(),
@@ -340,8 +341,14 @@ class CleanupEvidenceHistory {
                             fingerprint(end, account),
                             end.tenantId(),
                             id)
-                    .update();
+                    .query(String.class)
+                    .optional()
+                    .filter("FAIL"::equals)
+                    .ifPresent(status -> log.report(CleanupLog.Task.ACCOUNT_PROOF, CleanupLog.Reason.MISMATCH));
         } catch (IllegalArgumentException | DateTimeException invalid) {
+            log.report(
+                    CleanupLog.Task.ACCOUNT_PROOF,
+                    invalid instanceof Rejected rejected ? rejected.reason : CleanupLog.Reason.INVALID_RESPONSE);
             finish(a, id, null, null);
         }
     }
