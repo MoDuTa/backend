@@ -28,6 +28,7 @@ import tools.jackson.databind.cfg.CoercionInputShape;
 @ImportHttpServices(group = "tenant", types = TenantHttpClient.class)
 @ImportHttpServices(group = "rental-regional", types = RentalHttpClient.class)
 @ImportHttpServices(group = "report", types = ReportHttpClient.class)
+@ImportHttpServices(group = "prediction", types = PredictionHttpClient.class)
 class FieldOpsConfiguration {
     @Bean
     CommonErrorCodes fieldOpsCodes() {
