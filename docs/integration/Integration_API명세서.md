@@ -918,7 +918,7 @@ X-Tenant-ID: 001
 <a id="api-itg-13"></a>
 ### API-ITG-13 종료 후 결과 모순 해결
 
-ROOT가 운영 종료 지역의 결과 모순을 해결한다. Gateway 지역 경로 등록 후 사용한다. API-ITG-06의 종료 후 차단은 유지한다.
+ROOT는 일반 세션으로 [Gateway RT-GWY-90](../gateway/Gateway_API명세서.md#rt-gwy-90)을 거쳐 운영 종료 지역의 자산 결과 모순을 해결한다. API-ITG-06의 종료 후 차단은 유지한다.
 
 | 구분 | 항목 | 조건 |
 |---|---|---|
