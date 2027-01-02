@@ -9,28 +9,38 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.testsupport.*;
+import com.moduta.tenant.api.internal.RentalRefreshAfterResponse;
 import com.moduta.tenant.application.tenant.*;
 import com.moduta.tenant.domain.tenant.GatewayEvidence.*;
+import com.moduta.tenant.domain.tenant.RentalHandoverCheck;
 import com.moduta.tenant.infra.client.RentalHandoverClient;
 import com.moduta.tenant.infra.event.consume.TenantLifecycleHandler;
+import jakarta.servlet.ServletRequestEvent;
+import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.*;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.*;
 import org.springframework.transaction.support.*;
 import tools.jackson.databind.JsonNode;
@@ -62,6 +72,12 @@ class TeardownIntegrationTest {
 
     @Autowired
     ApproveTeardown approve;
+
+    @Autowired
+    GetRentalHandoverCheck handover;
+
+    @Autowired
+    RentalRefreshAfterResponse listener;
 
     @Autowired
     RequestTeardownResult resend;
@@ -285,23 +301,78 @@ class TeardownIntegrationTest {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 OBSERVE는 정상 종료마다 결과 하나만 남기고 불일치 증빙과 기존 작업을 재승인하지 않는다")
+    void observationResults(@TempDir Path dir, CapturedOutput output) throws Exception {
+        var file = dir.resolve("SYNTHETIC_FILE.json");
+        var runner = new TeardownApplication(observations, approve);
+        ReflectionTestUtils.setField(runner, "observationFile", file.toString());
+        var a = verified("SYNTHETIC_A", 20);
+        observe(
+                runner,
+                file,
+                new Observation(
+                        new Key("001", 3, "SYNTHETIC_MISSING", 1L),
+                        a.observationId(),
+                        "v1",
+                        a.results(),
+                        a.verifiedAt()));
+        observe(
+                runner,
+                file,
+                new Observation(a.key(), a.observationId(), "SYNTHETIC_VERSION", a.results(), a.verifiedAt()));
+        observe(runner, file, a);
+        verifyNoInteractions(rental);
+        assertThat(count("decommission_check_history WHERE check_type='GATEWAY' AND status='FAIL'"))
+                .isOne();
+
+        var b = verified("SYNTHETIC_B", 10);
+        when(rental.current("001"))
+                .thenThrow(RemoteCallException.noResponse("rental.central", new TimeoutException("SYNTHETIC_DETAIL")))
+                .thenReturn(ApiResponse.of(json.readTree(DATA)));
+        observe(runner, file, b);
+        assertThat(count(JOB)).isZero();
+        observe(runner, file, b);
+        assertThat(count(JOB)).isOne();
+        when(time.now()).thenReturn(NOW.plusSeconds(120));
+        evidence.execute(b.key(), new Invalidation(Reason.POD_REPLACED, NOW.plusSeconds(30)));
+        observe(runner, file, verified("SYNTHETIC_C", NOW.plusSeconds(60)));
+        assertThat(count("teardown_approval")).isOne();
+        assertThat(count(REQUEST)).isOne();
+        verify(rental, times(2)).current("001");
+
+        assertThat(output.getAll())
+                .contains("API-RNT-55 reason=NO_RESPONSE")
+                .doesNotContain("SYNTHETIC_", "X-Internal-Token");
+        String marker = "F-TNT-12 OBSERVE result=";
+        assertThat(output.getAll()
+                        .lines()
+                        .filter(line -> line.contains(marker))
+                        .map(line -> line.substring(line.indexOf(marker) + marker.length())))
+                .containsExactly("HELD", "MISMATCH", "MISMATCH", "HELD", "APPROVED", "EXISTING_JOB");
+    }
+
+    private void observe(TeardownApplication runner, Path file, Observation observation) throws Exception {
+        Files.writeString(file, json.writeValueAsString(observation));
+        runner.run(new DefaultApplicationArguments(
+                "OBSERVE", "001", observation.key().evidenceId()));
+    }
+
+    @Test
     @DisplayName("F-TNT-12 일회성 관측과 명시적 재승인을 분리하고 입력과 다른 작업은 보류한다")
-    void runner(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+    void runner(@TempDir Path dir) throws Exception {
         var file = dir.resolve("observation.json");
         var runner = new TeardownApplication(observations, approve);
-        org.springframework.test.util.ReflectionTestUtils.setField(runner, "observationFile", file.toString());
+        ReflectionTestUtils.setField(runner, "observationFile", file.toString());
         var a = verified("A", 20);
-        java.nio.file.Files.writeString(file, json.writeValueAsString(a));
-        runner.run(new org.springframework.boot.DefaultApplicationArguments("OBSERVE", "001", "A"));
+        observe(runner, file, a);
         var job = value("SELECT job_id FROM " + JOB);
         evidence.execute(a.key(), new Invalidation(Reason.POD_REPLACED, NOW.minusSeconds(800)));
-        java.nio.file.Files.writeString(file, json.writeValueAsString(verified("B", 10)));
-        runner.run(new org.springframework.boot.DefaultApplicationArguments("OBSERVE", "001", "B"));
+        observe(runner, file, verified("B", 10));
         denied("001", job, "REAPPROVAL_REQUIRED");
-        assertThatThrownBy(() -> runner.run(
-                        new org.springframework.boot.DefaultApplicationArguments("REAPPROVE", "001", "A", job)))
+        assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments("REAPPROVE", "001", "A", job)))
                 .isInstanceOf(IllegalArgumentException.class);
-        runner.run(new org.springframework.boot.DefaultApplicationArguments("REAPPROVE", "001", "B", job));
+        runner.run(new DefaultApplicationArguments("REAPPROVE", "001", "B", job));
         approved(job, "B");
     }
 
@@ -415,13 +486,69 @@ class TeardownIntegrationTest {
         assertThat(count(JOB)).isZero();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("F-TNT-12 전환 뒤 보존 확인 시각은 인프라 최종 확인과 같을 때까지 인정한다")
+    void preservationAtFinalCheck(boolean late) {
+        var a = verified("A", 20);
+        var checked = late ? a.verifiedAt().plusNanos(1000) : a.verifiedAt();
+        jdbc.sql("""
+            INSERT INTO decommission_check_history(tenant_id,check_type,target_key,status,evidence_ref,checked_at)
+            VALUES ('001','PRESERVE','ALL','PASS','proof',?)
+            """).param(checked.atOffset(ZoneOffset.UTC)).update();
+        assertThat(observations.execute(a).isPresent()).isEqualTo(!late);
+        assertThat(count(REQUEST)).isEqualTo(late ? 0 : 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HANDOVER", "ACCOUNT_PROOF", "READBACK"})
+    @DisplayName("F-TNT-12 D-TNT-49 전환 전 통과 뒤 재대조 실패·전환 직후 통과는 새 증빙으로도 보류한다")
+    void recheckAcrossSwitch(String kind) {
+        var old = verified("A", 20);
+        evidence.execute(old.key(), new Invalidation(Reason.CONFIG_CHANGED, NOW.minusSeconds(900)));
+        var replacement = verified("B", 10);
+        // 기존 통과 이력은 남겨 두고 같은 대상의 최신 시도만 바꾼다. 전환은 한국 시각 06:00이다.
+        appendCheck(kind, "FAIL", "05:59:59");
+        assertThat(observations.execute(replacement)).isEmpty();
+        appendCheck(kind, "PASS", "06:00:00.000001");
+        assertThat(observations.execute(replacement)).isEmpty();
+        appendCheck(kind, "FAIL", "06:00:01");
+        assertThat(observations.execute(replacement)).isEmpty();
+        assertThat(count(JOB)).isZero();
+        assertThat(count(REQUEST)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HANDOVER", "ACCOUNT_PROOF", "READBACK"})
+    @DisplayName("F-TNT-12 전환과 같은 시각의 최신 통과는 최초 승인에 쓸 수 있다")
+    void recheckAtSwitch(String kind) {
+        appendCheck(kind, "PASS", "06:00:00");
+        assertThat(observations.execute(verified("B", 10))).isPresent();
+        assertThat(count(REQUEST)).isOne();
+    }
+
+    private void appendCheck(String kind, String status, String at) {
+        jdbc.sql("""
+            INSERT INTO decommission_check_history(tenant_id,check_type,target_key,status,evidence_ref,checked_at,
+              end_applied_no,legacy_org_id,migration_id,handover_count,list_version,guidance_count,is_handover_verified,is_list_verified)
+            SELECT tenant_id,check_type,target_key,?,evidence_ref,?,
+              end_applied_no,legacy_org_id,migration_id,handover_count,list_version,guidance_count,is_handover_verified,is_list_verified
+            FROM decommission_check_history WHERE tenant_id='001' AND check_type=? ORDER BY check_id LIMIT 1
+            """)
+                .params(status, OffsetDateTime.parse("2025-12-19T" + at + "+09:00"), kind)
+                .update();
+    }
+
     private Pod pod(String uid) {
         return new Pod(uid, "v1", 410, 0, true, 200, null, true, "2027-01-15T10:00:00+09:00");
     }
 
     private Observation verified(String id, int minutes) {
+        return verified(id, NOW.minusSeconds(minutes * 60L));
+    }
+
+    private Observation verified(String id, Instant at) {
         var key = new Key("001", 3, id, 1L);
-        var at = NOW.minusSeconds(minutes * 60L);
         evidence.execute(key, new Completion(Type.WITH_HISTORY, "obs-" + id, null, List.of(pod("a"), pod("b")), at));
         return new Observation(key, "obs-" + id, "v1", Set.of(pod("a"), pod("b")), at);
     }
@@ -440,8 +567,11 @@ class TeardownIntegrationTest {
     }
 
     private JsonNode response(String id, String job) throws Exception {
-        var body = json.readTree(getApproval(id, job)
-                .andExpect(status().isOk())
+        return response(id, job, getApproval(id, job));
+    }
+
+    private JsonNode response(String id, String job, ResultActions result) throws Exception {
+        var body = json.readTree(result.andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andReturn()
                 .getResponse()
@@ -465,12 +595,14 @@ class TeardownIntegrationTest {
         return data;
     }
 
-    private void denied(String id, String job, String reason) throws Exception {
-        var data = response(id, job);
+    private MvcResult denied(String id, String job, String reason) throws Exception {
+        var result = getApproval(id, job);
+        var data = response(id, job, result);
         assertThat(data.get("isApproved").asBoolean()).isFalse();
         assertThat(data.get("reasonCode").stringValue()).isEqualTo(reason);
         for (var key : List.of("evidenceId", "endAppliedNo", "verifyRound"))
             assertThat(data.get(key).isNull()).isTrue();
+        return result.andReturn();
     }
 
     private void approved(String job, String proof) throws Exception {
@@ -580,6 +712,59 @@ class TeardownIntegrationTest {
         evidence.execute(proof.key(), new Invalidation(Reason.HISTORY_ACCESS_CHANGED, NOW));
         denied("001", job, "EVIDENCE_INVALIDATED");
         verify(rental).current("001");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("API-TNT-34 D-TNT-60 대체 증빙 대조 뒤 10분 초과·한국 자정과 갱신 실패·성공 모두 명시적 재승인을 기다린다")
+    void pendingReapproval(boolean midnight) throws Exception {
+        var start = midnight ? Instant.parse("2027-01-15T14:59:00Z") : NOW;
+        when(time.now()).thenReturn(start);
+        var a = verified("A", 20);
+        var job = observations.execute(a).orElseThrow();
+        when(time.now()).thenReturn(start.plusSeconds(1));
+        evidence.execute(a.key(), new Invalidation(Reason.POD_REPLACED, start.plusSeconds(1)));
+        denied("001", job, "EVIDENCE_INVALIDATED");
+        when(time.now()).thenReturn(start.plusSeconds(2));
+        var b = verified("B", start.plusSeconds(2));
+        assertThat(observations.execute(b)).isEmpty();
+        var lastValid = start.plusSeconds(midnight ? 59 : 600);
+        when(time.now()).thenReturn(lastValid);
+        denied("001", job, "REAPPROVAL_REQUIRED");
+        var expired = lastValid.plusSeconds(1);
+        when(time.now()).thenReturn(expired);
+        var stale = denied("001", job, "EVIDENCE_INVALIDATED");
+        verify(rental).current("001");
+
+        when(rental.current("001"))
+                .thenThrow(RemoteCallException.noResponse("rental.central", new TimeoutException()))
+                .thenReturn(ApiResponse.of(json.readTree(DATA)));
+        var failed = refreshAfterResponse(stale, RentalHandoverCheck.Status.FAILED);
+        assertThat(failed.rentalCheckedAt()).isEqualTo(start);
+        var retry = denied("001", job, "EVIDENCE_INVALIDATED");
+        when(time.now()).thenReturn(expired.plusSeconds(1));
+        var recovered = refreshAfterResponse(retry, RentalHandoverCheck.Status.CHECKED);
+        assertThat(recovered.rentalCheckedAt()).isEqualTo(expired.plusSeconds(1));
+        denied("001", job, "REAPPROVAL_REQUIRED");
+        assertThat(count("teardown_approval")).isOne();
+
+        when(time.now()).thenReturn(expired.plusSeconds(2));
+        assertThat(approve.execute(b, job)).contains(job);
+        approved(job, "B");
+        verify(rental, times(4)).current("001");
+        assertThat(handover.execute("001", 3).orElseThrow().rentalCheckedAt()).isEqualTo(expired.plusSeconds(2));
+        assertThat(count("teardown_approval")).isEqualTo(2);
+        assertThat(count(JOB + " AND status='WAITING'")).isOne();
+        assertThat(count(REQUEST)).isOne();
+    }
+
+    private RentalHandoverCheck refreshAfterResponse(MvcResult result, RentalHandoverCheck.Status expected) {
+        // MockMvc에서 서블릿 종료만 재현하고 실제 응답에 예약된 갱신을 기다린다.
+        var request = result.getRequest();
+        listener.requestDestroyed(new ServletRequestEvent(request.getServletContext(), request));
+        return org.awaitility.Awaitility.await()
+                .atMost(Duration.ofSeconds(6))
+                .until(() -> handover.execute("001", 3).orElseThrow(), check -> check.status() == expected);
     }
 
     private EventEnvelope result(String job, String type, String status, String checked) {

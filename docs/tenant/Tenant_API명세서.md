@@ -2513,6 +2513,7 @@ GET `/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval` · 삭�
 **Tenant 승인 작업(안)** · 별도 실행하는 `TeardownApplication`에서 인프라 최종 확인 뒤 독립 관측 자료를 대조한다. `OBSERVE`는 새 작업만 승인하고 기존 작업에는 대조 결과만 남긴다. `REAPPROVE`는 기존 작업 번호와 새 증빙 번호를 명시하고 같은 종료 건·차수의 관측 대조가 통과한 경우에만 승인 이력을 추가한다. 두 경우 모두 승인 직전에 API-RNT-55를 새로 확인하고 [선행 증빙](Tenant_ERD.md#314-teardown_approval)을 다시 읽는다. 외부 API를 추가하지 않는다. 독립 자료의 전달·실행 권한 합의 전에는 운영 작업을 활성화하지 않는다.
 
 - 작업 인자는 순서대로 `OBSERVE 지자체번호 증빙번호` 또는 `REAPPROVE 지자체번호 증빙번호 기존작업번호`다. 일반 서비스에는 실행기를 등록하지 않는다. 별도 작업은 HTTP 서버·주기 작업·Kafka 송수신을 끄고 아웃박스까지만 기록한다.
+- `OBSERVE`가 정상 종료되면 결과 코드 한 건을 기록한다. `APPROVED`는 최초 승인, `EXISTING_JOB`은 기존 작업에 대한 관측 대조만 완료, `MISMATCH`는 관측 불일치로 해당 증빙 재사용 금지, `HELD`는 완료 증빙 미도착·Rental 무응답 등 그 밖의 보류다. 관측 자료·증빙 번호·응답·예외 원문은 결과 로그에 넣지 않는다. 종료 코드로 승인을 판단하지 않는다.
 - `moduta.tenant.teardown-observation`(기본 미설정)은 별도로 수집한 읽기 전용 JSON 파일 위치다. `key`(tenantId·endAppliedNo·evidenceId·verifyRound), `observationId`, `approvedVersion`, `results`(두 Pod 관측), `verifiedAt`을 받는다. EV-INF-04를 복사한 자료나 인증정보를 받지 않는다. EV-INF-04 미도착 시 저장된 완료가 생긴 뒤 다시 대조한다. 관측 불일치가 기록되면 같은 증빙으로 재시도하지 않는다. 실환경의 수집·접근 통제는 인프라와 합의할 항목이다.
 
 ```json
@@ -2541,6 +2542,8 @@ GET `/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval` · 삭�
 | 5 | `EVIDENCE_MISSING` | 철거 건의 검증 증빙 자체가 없음 |
 | 6 | `TEARDOWN_CONDITIONS_NOT_MET` | 정리·마감 대조·인계·보존·유형별 근거 등 미충족. 필요한 Rental 기록 없음·조회 실패·시각 모순·상태 불명 포함 |
 | 7 | `RENTAL_CHECK_STALE` | 1~6에 해당하지 않고 필요한 Rental 확인 기록의 유효기간만 지남. 증빙·차수는 유지 |
+
+**재승인 대기 중의 현행 동작** · 승인한 A가 무효화되고 같은 차수의 B를 대조한 경우, Rental 확인이 한국 날짜 기준 같은 날 10분 이내이면 `REAPPROVAL_REQUIRED`다. 10분을 넘기거나 한국 자정을 지나면 B가 남아 있어도 현재 구현은 `EVIDENCE_INVALIDATED`를 반환한다. 갱신에 실패해도 같은 사유를 유지한다. 갱신에 성공해 B가 다시 유효하면 명시적 재승인 전까지 `REAPPROVAL_REQUIRED`로 돌아간다. 단순 만료 때도 재승인 필요를 우선할지는 [#835](https://github.com/MoDuTa/backend/issues/835)에서 인프라와 협의한다.
 
 ```json
 {"data":{"tenantId":"001","jobId":"0193d4e7-1da0-7fa4-a501-f4c7b1632503","isApproved":false,"evidenceId":null,"endAppliedNo":null,"verifyRound":null,"reasonCode":"EVIDENCE_INVALIDATED","checkedAt":"2027-01-15T15:01:00+09:00"}}

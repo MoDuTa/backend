@@ -178,13 +178,19 @@ class TeardownChecks {
                 .single();
     }
 
-    boolean recordObservation(GatewayEvidence.Observation observed, boolean requirePrevious) {
+    enum ObservationStatus {
+        MATCHED,
+        MISMATCH,
+        HELD
+    }
+
+    ObservationStatus recordObservation(GatewayEvidence.Observation observed, boolean requirePrevious) {
         var key = observed.key();
         var area = transitions.find(key.tenantId(), true).orElse(null);
-        if (area == null || area.applied() != key.endAppliedNo()) return false;
+        if (area == null || area.applied() != key.endAppliedNo()) return ObservationStatus.HELD;
         var proof = evidence.execute(key.tenantId(), key.endAppliedNo(), key.evidenceId())
                 .orElse(null);
-        if (proof == null || proof.completion() == null || proof.invalidation() != null) return false;
+        if (proof == null || proof.completion() == null || proof.invalidation() != null) return ObservationStatus.HELD;
         var now = clock.now();
         boolean matches =
                 proof.matchesObservation(observed) && !observed.verifiedAt().isAfter(now);
@@ -195,9 +201,10 @@ class TeardownChecks {
             SELECT status FROM decommission_check_history WHERE tenant_id=? AND check_type='GATEWAY'
               AND target_key=? ORDER BY check_id DESC LIMIT 1
             """).params(key.tenantId(), target).query(String.class).optional();
-        if (requirePrevious && previous.isEmpty() && matches) return false;
-        if (previous.isPresent() && (matches || !"PASS".equals(previous.get())))
-            return matches && "PASS".equals(previous.get());
+        if (requirePrevious && previous.isEmpty() && matches) return ObservationStatus.HELD;
+        if (previous.isPresent() && !"PASS".equals(previous.get()))
+            return "FAIL".equals(previous.get()) ? ObservationStatus.MISMATCH : ObservationStatus.HELD;
+        if (previous.isPresent() && matches) return ObservationStatus.MATCHED;
         jdbc.sql("""
             INSERT INTO decommission_check_history(tenant_id,check_type,target_key,status,evidence_ref,checked_at)
             VALUES(?,'GATEWAY',?,?,?,?)
@@ -209,6 +216,6 @@ class TeardownChecks {
                         observed.observationId(),
                         Timestamp.from(now))
                 .update();
-        return matches;
+        return matches ? ObservationStatus.MATCHED : ObservationStatus.MISMATCH;
     }
 }
