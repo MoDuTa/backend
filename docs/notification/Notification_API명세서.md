@@ -1188,7 +1188,7 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 
 **중요 공지 대상 묶음 수신 시험안** · F-NTF-05 공지 게시·열람·삭제 P1, F-NTF-03 알림 저장 및 전송. 제공자 계약과 운영 구독은 미정이다. 아래 번호는 합성 시험용 제안이며 [Rental 7장](../rental/Rent_API명세서.md)·[Billing 7장](../billing/Billing_API명세서.md)과 Account에서 각각 확정해야 한다. 작업을 지정할 수 없는 게시 요청에는 FieldOps를 포함하지 않는다.
 
-- `local` 또는 `test` 프로필과 `moduta.notification.audience.synthetic-enabled=true`를 함께 쓰는 격리 환경에서만 회신 구독과 복구를 켠다. Rental은 `moduta.tenants`로 지역 토픽을 지정한다. 실제 연동 전에는 제공자별 발행 권한과 대상 보관·재현 기간도 맞춘다.
+- `local` 또는 `test` 프로필과 `moduta.notification.audience.synthetic-enabled=true`를 함께 쓰는 격리 환경에서만 회신 구독과 복구를 켠다. Rental은 `moduta.tenants`로 지역 토픽을 지정한다. 실제 연동 전에는 제공자별 발행 권한과 대상 보관·재현 기간도 맞춘다. 이때 일회성 복구 점검의 설정은 `config`에 두고, 예약 시각 결정과 호출은 `infra/scheduler`로, 대상 판정과 저장은 `application`으로 나누는 안을 검토한다([디렉터리 설계 4.5](../백엔드_디렉터리_설계.md#45-주기-작업)).
 - 제안 번호와 토픽은 `EV-RNT-14` / `{지자체 번호}.rental.notice-audience-replied`, `EV-BIL-04` / `central.billing.notice-audience-replied`, `EV-ACC-15` / `central.account.notice-audience-replied`다. 키는 `noticeId`, 판은 1이다. 봉투와 본문의 `tenantId`(전국은 명시적 null), `sourceService`, `noticeId`, `postedAt`, `scopeKey`, `role`을 4.2의 요청과 대조한다. 지역 토픽의 번호도 같아야 한다.
 - 게시 당시 대상은 제공자가 판정한다. 과거 이용자·게시 후 가입자를 제외하고 시작 전 이용권 포함 여부는 #796에서 정한다. `accountIds`는 계정 UUIDv7 배열이다. 한 트랜잭션의 처리량과 복구 요청 크기를 제한하려고 묶음당 1~500명, 전체 `batchTotal`은 1~10,000, `batchNo`는 1부터 전체 수까지로 제안한다. `empty`는 필수다. 일반 묶음은 `empty=false`, 0명만 `empty=true`, 두 수 모두 0, 빈 배열로 답한다.
 - 계정 목록은 순서와 중복을 빼고 비교한다. 같은 번호의 대상 또는 전체 수가 달라지면 최초 기록을 유지하고 충돌 회신을 실패 처리한다. 확인한 계정부터 공지별로 한 번만 저장한다. 같은 계정이 여러 지역에 속하면 첫 회신의 지역을 남긴다.
