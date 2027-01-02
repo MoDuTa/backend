@@ -42,7 +42,19 @@ public class RefreshRentalHandover {
         var claim = transaction.execute(s -> claim(observed, purpose));
         if (claim.isEmpty()) return Optional.empty();
         var response = fetch(observed);
-        return transaction.execute(s -> finish(claim.get(), response));
+        var saved = transaction.execute(s -> finish(claim.get(), response));
+        // 호출 실패는 fetch에서 이미 경고했다. 응답 검증 결과는 저장 시점에 달라질 수 있다.
+        if (response.status() != Status.FAILED && saved.isPresent()) {
+            var status = saved.get().status();
+            if (status == Status.INVALID || status == Status.MISMATCH) {
+                log.warn(
+                        "API-RNT-55 reason={} tenantId={} endAppliedNo={}",
+                        status,
+                        observed.tenantId(),
+                        observed.endAppliedNo());
+            }
+        }
+        return saved;
     }
 
     private Optional<Row> claim(RentalHandoverCheck observed, Purpose purpose) {

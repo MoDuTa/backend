@@ -107,7 +107,8 @@ class RentalHandoverIntegrationTest {
                         && "tenant".equals(request.getFirst("X-Internal-Service"))
                         && request.containsKey("X-Internal-Token")
                         && request.containsKey("X-Request-ID");
-                var body = (code == 200 ? "{\"data\":" + data + "}" : data).getBytes(StandardCharsets.UTF_8);
+                var body = (code == 200 && !data.isEmpty() ? "{\"data\":" + data + "}" : data)
+                        .getBytes(StandardCharsets.UTF_8);
                 entered.countDown();
                 if (pauseFirst && index == 1) {
                     try {
@@ -321,9 +322,11 @@ class RentalHandoverIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
+    @CsvSource({"true,false", "false,false", "true,true", "false,true"})
+    @ExtendWith(OutputCaptureExtension.class)
     @DisplayName("F-TNT-12 대기 중 실제 종료 번호가 바뀌거나 정리 완료 조건이 사라지면 결과를 반영하지 않는다")
-    void changed(boolean differentEnd) throws Exception {
+    void changed(boolean differentEnd, boolean rejected, CapturedOutput output) throws Exception {
+        if (rejected) data = differentEnd ? DATA.replace("001", "999") : "null";
         pauseFirst = true;
         var before = read();
         var pending = threads.submit(() -> refresh.execute(before, GATEWAY_PREPARATION));
@@ -337,6 +340,7 @@ class RentalHandoverIntegrationTest {
         }
         release.countDown();
         assertThat(pending.get(6, TimeUnit.SECONDS)).isEmpty();
+        assertThat(output.getAll()).doesNotContain("API-RNT-55 ");
         assertThat(get.execute("001", 3)).isEmpty();
         assertThat(jdbc.sql("SELECT count(*) FROM rental_handover_check WHERE rental_checked_at IS NOT NULL")
                         .query(Long.class)
@@ -372,17 +376,83 @@ class RentalHandoverIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"001,3", "002,4"})
+    @ValueSource(ints = {200, 503})
     @ExtendWith(OutputCaptureExtension.class)
-    @DisplayName("F-TNT-12 요청 문맥 없이 API-RNT-55 실패 원인과 종료 건을 구분하고 원문을 남기지 않는다")
-    void safeFailureLog(String id, long endNo, CapturedOutput output) throws Exception {
+    @DisplayName("F-TNT-12 자정에 MISMATCH가 INVALID로 바뀌면 저장 결과만, 호출 실패면 기존 경고만 남긴다")
+    void finalStatusLog(int httpStatus, CapturedOutput output) {
+        var midnight = Instant.parse("2027-01-15T15:00:00Z");
+        var time = mock(DatabaseTime.class);
+        when(time.now()).thenReturn(midnight.minusMillis(500), midnight.plusMillis(500));
+        var timed = new RefreshRentalHandover(checks, rental, time, transaction);
+        code = httpStatus;
+        data = code == 200 ? DATA.replace("001", "999") : "{\"code\":\"RNT_TEMPORARILY_UNAVAILABLE\"}";
+        assertThat(timed.execute(read(), GATEWAY_PREPARATION).orElseThrow().status())
+                .isEqualTo(INVALID);
+        assertThat(read().status()).isEqualTo(INVALID);
+        String reason = code == 200 ? "reason=INVALID" : "status=503 code=RNT_TEMPORARILY_UNAVAILABLE";
+        assertSingleWarning(output.getAll(), "API-RNT-55 " + reason + " tenantId=001 endAppliedNo=3");
+    }
+
+    private RentalHandoverCheck firstCheck(String id, long endNo) {
         if (id.equals("002")) {
             registerAndEnd(id, "두번째시", "0123456790", true);
-            data = DATA.replace("001", id).replace("No\":3", "No\":4");
+            data = DATA.replace("001", id).replace("No\":3", "No\":" + endNo);
         }
         var first = refresh.execute(get.execute(id, endNo).orElseThrow(), GATEWAY_PREPARATION)
                 .orElseThrow();
         assertThat(first.status()).isEqualTo(CHECKED);
+        return first;
+    }
+
+    @ParameterizedTest
+    @CsvSource({"001,3", "002,4"})
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 API-RNT-55의 200 응답 검증 실패는 저장한 상태와 조회한 종료 건만 한 번 경고한다")
+    void rejectedResponseLog(String id, long endNo, CapturedOutput output) throws Exception {
+        var first = firstCheck(id, endNo);
+        String valid = data;
+        data = NONE.replace("001", id);
+        assertRefreshStatus(refresh, first, BEFORE_APPROVAL, NO_RECORD);
+        assertThat(output.getAll()).doesNotContain("API-RNT-55 ");
+
+        for (String invalid :
+                List.of("", "null", valid.replace("isSuccess", "PRIVATE_DETAIL"), valid.replace("2025", "2099"))) {
+            assertRejectedResponse(first, invalid, INVALID, output);
+        }
+        assertRejectedResponse(first, valid.replace(id, "999"), MISMATCH, output);
+        assertRejectedResponse(first, valid.replace("No\":" + endNo, "No\":987654"), MISMATCH, output);
+    }
+
+    private void assertRejectedResponse(
+            RentalHandoverCheck first, String body, RentalHandoverCheck.Status status, CapturedOutput output)
+            throws Exception {
+        data = body;
+        int offset = output.getAll().length();
+        assertRefreshStatus(refresh, first, AFTER_RESPONSE, status);
+        String logs = output.getAll().substring(offset);
+        assertThat(logs)
+                .doesNotContain(
+                        "PRIVATE_DETAIL", "X-Internal-Token", "prevTenantId", "/internal/rental-history/handovers/");
+        assertSingleWarning(
+                logs,
+                "API-RNT-55 reason=" + status + " tenantId=" + first.tenantId() + " endAppliedNo="
+                        + first.endAppliedNo());
+    }
+
+    private void assertSingleWarning(String logs, String message) {
+        assertThat(logs.lines().filter(line -> line.contains("API-RNT-55 ")))
+                .singleElement()
+                .asString()
+                .contains("WARN")
+                .endsWith(message);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"001,3", "002,4"})
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 요청 문맥 없이 API-RNT-55 실패 원인과 종료 건을 구분하고 원문을 남기지 않는다")
+    void safeFailureLog(String id, long endNo, CapturedOutput output) throws Exception {
+        var first = firstCheck(id, endNo);
         code = 401;
         data = "{\"code\":\"RNT_INTERNAL_AUTH_REQUIRED\",\"message\":\"PRIVATE_DETAIL\"}";
         assertFailedRefresh(refresh, first, BEFORE_APPROVAL);
@@ -427,6 +497,15 @@ class RentalHandoverIntegrationTest {
     private void assertFailedRefresh(
             RefreshRentalHandover service, RentalHandoverCheck first, RefreshRentalHandover.Purpose purpose)
             throws Exception {
+        assertRefreshStatus(service, first, purpose, FAILED);
+    }
+
+    private void assertRefreshStatus(
+            RefreshRentalHandover service,
+            RentalHandoverCheck first,
+            RefreshRentalHandover.Purpose purpose,
+            RentalHandoverCheck.Status expected)
+            throws Exception {
         var observed = get.execute(first.tenantId(), first.endAppliedNo()).orElseThrow();
         var failed = threads.submit(() -> {
                     assertThat(LogContext.requestId()).isNull();
@@ -434,7 +513,7 @@ class RentalHandoverIntegrationTest {
                     return service.execute(observed, purpose).orElseThrow();
                 })
                 .get(6, TimeUnit.SECONDS);
-        assertThat(failed.status()).isEqualTo(FAILED);
+        assertThat(failed.status()).isEqualTo(expected);
         assertThat(failed.usableAt(first.rentalCheckedAt())).isFalse();
         var saved =
                 checks.current(first.tenantId(), first.endAppliedNo(), false).orElseThrow();
