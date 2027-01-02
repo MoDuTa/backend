@@ -120,9 +120,10 @@ class ServeAiPredictionsTest(unittest.TestCase):
                                         row["truck"]["value"]["truckAction"], row["truck"]["value"]["truckTargetInventory"]))
 
     def test_targets_follow_current_plan(self):
-        """전체 목표는 요청에 담긴 지금 계획의 재고 기준으로 정한다."""
-        sent = truck(stations=[station(A, 1), station(B, 3)], standards=[standard(A, 2, 6, 15), standard(B, 2, 6, 15)])
-        self.assertEqual({A: ("DELIVERY", 6), B: ("NONE", None)}, {
+        """전체 목표는 요청에 담긴 지금 계획의 재고 기준으로 정한다. 배치 목표는 최소와 적정 사이라 지금 재고보다 많다."""
+        sent = truck(stations=[station(A, 1), station(B, 3), station(D, 10)],
+                     standards=[standard(A, 2, 6, 15), standard(B, 2, 6, 15), standard(D, 12, 14, 18)])
+        self.assertEqual({A: ("DELIVERY", 6), B: ("NONE", None), D: ("DELIVERY", 12)}, {
             number: (row["value"]["truckAction"], row["value"]["truckTargetInventory"])
             for number, row in self.rows("truck", sent).items()})
 
@@ -269,6 +270,23 @@ class ServeAiPredictionsTest(unittest.TestCase):
         _, shown = self.send("GET", "/requests/001")
         self.assertEqual([{"api": "mileage", "baseTime": "2027-01-08T08:30:00+09:00", "count": 1},
                           {"api": "mileage", "baseTime": None, "count": 1}], shown["counts"])
+
+    def test_unreadable_requests_do_not_hide_others(self):
+        """기준 시각이 글자가 아닌 요청은 null로 세고 본문은 그대로 보여 준다. 정상 요청의 횟수도 볼 수 있다."""
+        sent = [request(), *(request(baseTime=wrong) for wrong in (["x"], {"a": 1}, 5)), request()]
+        self.assertEqual([200, 422, 422, 422, 200], [self.call("mileage", body)[0] for body in sent])
+        status, shown = self.send("GET", "/requests/001")
+        self.assertEqual(200, status)
+        self.assertEqual([{"api": "mileage", "baseTime": "2027-01-08T08:30:00+09:00", "count": 2},
+                          {"api": "mileage", "baseTime": None, "count": 3}], shown["counts"])
+        self.assertEqual(sent, [each["body"] for each in shown["requests"]])
+
+    def test_rejects_wrong_station_number(self):
+        """대여소 번호를 읽지 못해도 답하고, 정해 둔 답을 쓰지 않는다."""
+        self.settings({"truck": [{"status": 500}]})
+        for plan_type in ("FULL_PLAN", "TRUCK_TARGETS"):
+            self.assertEqual(422, self.call("truck", truck(plan_type=plan_type, stations=[station(["x"], 3)]))[0])
+        self.assertEqual(500, self.call("truck")[0])
 
     def test_tenants_are_separate(self):
         self.settings({"ready": {"status": 503}})

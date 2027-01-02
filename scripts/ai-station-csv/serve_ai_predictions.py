@@ -107,9 +107,9 @@ def result(api, station, plan):
         if plan is None:
             return held("PLAN_UNAVAILABLE")
         short = stock < plan["minInventory"]
-        # field-ops는 적정 재고를 넘는 배치 목표를 쓰지 않는다
+        # 최소보다 적으면 배치해도 모자라고, field-ops는 적정을 넘는 배치 목표를 쓰지 않는다
         value = {**plan, "interventionPercent": 50 if short else 0, "truckAction": "DELIVERY" if short else "NONE",
-                 "truckTargetInventory": min(TRUCK_TARGET, plan["targetInventory"]) if short else None}
+                 "truckTargetInventory": max(plan["minInventory"], min(TRUCK_TARGET, plan["targetInventory"])) if short else None}
     return {"available": True, "reason": None, "policy": f"local-{api}", "version": VERSIONS[api], "value": value}
 
 
@@ -249,6 +249,7 @@ class Handler(BaseHTTPRequestHandler):
         tenant.record(api, request)
         try:
             body = normal(api, request)
+            asked = {"*", *(station["stationId"] for station in request["stations"])}
         except (ValueError, LookupError, TypeError, AttributeError) as error:
             print(f"{now()} {number} {api} 요청을 읽지 못함: {error!r}", flush=True)
             self.reply_json(422 if isinstance(request, dict) else 400, {"detail": "INVALID_REQUEST"})
@@ -256,7 +257,6 @@ class Handler(BaseHTTPRequestHandler):
         answer = tenant.take(api)
         status = answer.get("status", 200)
         # 대여소 번호를 잘못 적은 설정이 조용히 정상 응답이 되지 않게 한다
-        asked = {"*", *(station["stationId"] for station in request["stations"])}
         unused = sorted((answer.get("hold", {}).keys() | answer.get("stations", {}).keys()) - asked)
         note = f" · 요청에 없는 대여소의 설정 {unused}" if unused else ""
         if status == 200:
@@ -315,10 +315,16 @@ class Server(ThreadingHTTPServer):
             return self.tenants.setdefault(number, Tenant())
 
 
+def base_time(body):
+    """받은 횟수를 셀 기준 시각. 형식이 틀린 요청도 남기므로 글자가 아니면 없는 것으로 본다."""
+    base = body.get("baseTime") if isinstance(body, dict) else None
+    return base if isinstance(base, str) else None
+
+
 def summary(requests, query):
     """API와 예측 기준 시각마다 받은 횟수와, 받은 순서대로의 본문. 토큰이 든 헤더는 남기지 않는다."""
     found = [each for each in requests if each["api"] == query.get("api", [each["api"]])[0]]
-    counts = Counter((each["api"], each["body"].get("baseTime") if isinstance(each["body"], dict) else None) for each in found)
+    counts = Counter((each["api"], base_time(each["body"])) for each in found)
     return {"counts": [{"api": api, "baseTime": base, "count": count} for (api, base), count in counts.items()],
             "requests": found}
 
