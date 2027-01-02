@@ -3,7 +3,12 @@ package com.moduta.account.application.withdrawal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.moduta.account.config.WithdrawalReplaySettings;
+import com.moduta.common.core.log.LogContext;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
@@ -12,6 +17,8 @@ import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -61,13 +68,13 @@ class WithdrawalResultReplaysTest {
                        first_deadline + interval '10 minutes' FROM withdrawal_request
                 """).update();
         var failed = spy(outbox);
-        doThrow(new IllegalStateException("fixture"))
+        doThrow(new IllegalStateException("receipt=sample-proof, userId=fixture, payload=sample-body"))
                 .when(failed)
                 .add(argThat(event -> ((tools.jackson.databind.JsonNode) event.payload())
                         .path("withdrawalRequestId")
                         .asString()
                         .equals("r1")));
-        worker(completed.plusSeconds(600), failed, true).replayDue();
+        verifyFailureLog(worker(completed.plusSeconds(600), failed, true));
         assertThat(count("withdrawal_result_replay WHERE last_round=1")).isEqualTo(100);
         assertThat(count("withdrawal_result_replay WHERE last_round=0 AND withdrawal_id='r1'"))
                 .isOne();
@@ -87,6 +94,38 @@ class WithdrawalResultReplaysTest {
         assertThat(count("outbox_event WHERE event_type='EV-ACC-03'")).isEqualTo(201);
         assertThat(count("outbox_event WHERE payload->>'withdrawalRequestId'='r1'"))
                 .isOne();
+    }
+
+    private void verifyFailureLog(WithdrawalResultReplays worker) {
+        var logger = (Logger) LoggerFactory.getLogger(WithdrawalResultReplays.class);
+        var logs = new ListAppender<ILoggingEvent>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                event.prepareForDeferredProcessing();
+                super.append(event);
+            }
+        };
+        logs.start();
+        logger.addAppender(logs);
+        String previous = MDC.get(LogContext.BUSINESS_ID);
+        try {
+            LogContext.businessId("outer-job");
+            worker.replayDue();
+            assertThat(MDC.get(LogContext.BUSINESS_ID)).isEqualTo("outer-job");
+        } finally {
+            LogContext.put(LogContext.BUSINESS_ID, previous);
+            logger.detachAppender(logs);
+            logs.stop();
+        }
+        assertThat(logs.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getMDCPropertyMap()).containsEntry(LogContext.BUSINESS_ID, "r1");
+            assertThat(event.getFormattedMessage()).contains("IllegalStateException");
+            assertThat(event.getFormattedMessage() + event.getMDCPropertyMap())
+                    .doesNotContain("sample-proof", "fixture", "sample-body", "userId", "withdrawalRequestId");
+            assertThat(event.getThrowableProxy()).isNull();
+            assertThat(event.getKeyValuePairs()).isNullOrEmpty();
+        });
     }
 
     private int count(String from) {

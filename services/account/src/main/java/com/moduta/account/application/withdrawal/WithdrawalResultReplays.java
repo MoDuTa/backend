@@ -2,6 +2,7 @@ package com.moduta.account.application.withdrawal;
 
 import com.moduta.account.config.WithdrawalReplaySettings;
 import com.moduta.common.core.deployment.TenantId;
+import com.moduta.common.core.log.LogContext;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
@@ -14,6 +15,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.MDC;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -66,12 +68,16 @@ class WithdrawalResultReplays {
         var page = due(cutoff, null);
         while (!page.isEmpty()) {
             for (Due due : page) {
+                String previous = MDC.get(LogContext.BUSINESS_ID);
                 try {
+                    LogContext.businessId(due.id());
                     tx.executeWithoutResult(s -> replay(due, cutoff));
                 } catch (RuntimeException failure) {
                     log.warn(
                             "탈퇴 결과 재전송을 다음 점검에서 다시 시도합니다. ({})",
                             failure.getClass().getSimpleName());
+                } finally {
+                    LogContext.put(LogContext.BUSINESS_ID, previous);
                 }
             }
             if (page.size() < PAGE_SIZE) break;
