@@ -16,10 +16,13 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -71,11 +74,15 @@ class CleanupIntegrationTest {
     }
 
     private void end(String id, boolean prepared, boolean active) {
+        end(id, prepared, active, 4);
+    }
+
+    private void end(String id, boolean prepared, boolean active, long latest) {
         jdbc.sql("""
             INSERT INTO tenant(tenant_id,tenant_name,official_code,south_latitude,west_longitude,north_latitude,east_longitude,
                 operation_status,deployment_status,master_issuance_status,latest_status_change_no)
-            VALUES (?,?,?,35,125,36,126,'REGISTERED','WAITING','NOT_ISSUED',4)
-            """).params(id, id, id).update();
+            VALUES (?,?,?,35,125,36,126,'REGISTERED','WAITING','NOT_ISSUED',?)
+            """).params(id, id, id, latest).update();
         jdbc.sql("""
             INSERT INTO infrastructure_job(job_id,tenant_id,job_type,status,requested_at,checked_at)
             VALUES (?,?,'DEPLOY','COMPLETED','2025-12-10 09:00+09','2025-12-10 09:30+09')
@@ -223,9 +230,215 @@ class CleanupIntegrationTest {
         assertThat(count("operation_history WHERE operation_type='CLEANUP'")).isZero();
     }
 
+    private static List<String> cleanupLogs(CapturedOutput output) {
+        assertThat(output.getAll())
+                .doesNotContain(
+                        "SYNTHETIC_",
+                        "synthetic-account",
+                        "synthetic-detail",
+                        "X-Internal-Token",
+                        "transfer-1",
+                        "preserve-1",
+                        "01955555-1234-7000-8000-123456789abc");
+        return output.getAll()
+                .lines()
+                .filter(line -> line.contains("F-TNT-12 "))
+                .map(line -> (line.contains("INFO") ? "INFO " : line.contains("WARN") ? "WARN " : "? ")
+                        + line.substring(line.indexOf("F-TNT-12 ") + "F-TNT-12 ".length()))
+                .toList();
+    }
+
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 E1·E2 잔여·반영 대기와 사본 지연을 실제 종료 건별로 기록하고 다음 회차에 복구한다")
+    void waitingLogs(CapturedOutput output) {
+        end("001", true, true);
+        end("002", true, false, 7);
+        fixture.change = s -> {
+            if (s.contains("\"001\""))
+                return s.replace("\"remainingCount\":0", "\"remainingCount\":1")
+                        .replace("\"pendingIntakeCount\":0", "\"pendingIntakeCount\":2");
+            if (s.contains("openReportCount"))
+                return s.replace("\"appliedNo\":8", "\"appliedNo\":null")
+                        .replace("\"isEndReflected\":true", "\"isEndReflected\":false");
+            return s.contains("remainingTotal") ? s.replace("\"appliedNo\":8", "\"appliedNo\":7") : s;
+        };
+        cleanup.execute();
+        assertThat(count("tenant WHERE cleanup_completed_at IS NULL")).isEqualTo(2);
+        fixture.change = s -> s;
+        cleanup.execute();
+        assertThat(count("operation_history WHERE operation_type='CLEANUP'")).isEqualTo(2);
+        assertThat(cleanupLogs(output))
+                .containsExactlyInAnyOrder(
+                        "INFO tenantId=001 endAppliedNo=5 task=RENTAL reason=REMAINING",
+                        "INFO tenantId=001 endAppliedNo=5 task=REPORT reason=REMAINING",
+                        "INFO tenantId=002 endAppliedNo=8 task=FIELD_OPS reason=APPLIED_NO_BEHIND",
+                        "INFO tenantId=002 endAppliedNo=8 task=REPORT reason=END_NOT_REFLECTED");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 E3 필수 값 누락·호출 실패·내부 오류를 구분하고 예외와 응답 원문은 남기지 않는다")
+    void failureLogs(CapturedOutput output) {
+        end("001", true, true);
+        end("002", true, false);
+        fixture.change = s -> {
+            if (!s.contains("\"001\"")) return s;
+            if (s.contains("openReportCount")) throw new IllegalStateException("SYNTHETIC_CALL X-Internal-Token");
+            return s.replace("\"remainingCount\":0", "\"remainingCount\":null")
+                    .replace("\"checkedAt\":", "\"SYNTHETIC_MEMBER\":");
+        };
+        cleanup.execute();
+        assertThat(count("tenant WHERE tenant_id='002' AND cleanup_completed_at IS NOT NULL"))
+                .isOne();
+        fixture.change = s -> s;
+        when(clock.now())
+                .thenThrow(new IllegalStateException("SYNTHETIC_CLOCK"))
+                .thenReturn(CLEANED);
+        cleanup.execute();
+        assertThat(count("tenant WHERE tenant_id='001' AND cleanup_completed_at IS NULL"))
+                .isOne();
+        cleanup.execute();
+        assertThat(count("operation_history WHERE operation_type='CLEANUP'")).isEqualTo(2);
+        assertThat(cleanupLogs(output))
+                .containsExactlyInAnyOrder(
+                        "WARN tenantId=001 endAppliedNo=5 task=RENTAL reason=INVALID_RESPONSE",
+                        "WARN tenantId=001 endAppliedNo=5 task=FIELD_OPS reason=INVALID_RESPONSE",
+                        "WARN tenantId=001 endAppliedNo=5 task=REPORT reason=CALL_FAILED",
+                        "WARN tenantId=001 endAppliedNo=5 task=CLEANUP reason=INTERNAL_ERROR");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 D-TNT-51 양쪽 마감과 수동 근거의 실패 위치만 남기고 최신 실패를 다음 회차에 복구한다")
+    void evidenceLogs(CapturedOutput output) {
+        cleaned();
+        evidence.execute(null);
+        fixture.change = s -> {
+            if (s.contains("noResponseDays")) throw new IllegalArgumentException("SYNTHETIC_MILEAGE");
+            return s.replace("2025-12-19\"", "2025-12-18\"")
+                    .replace("transfer-1", "SYNTHETIC_HANDOVER!")
+                    .replace("preserve-1", "SYNTHETIC_PRESERVE!");
+        };
+        evidence.execute(null);
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isZero();
+        assertThat(count(HISTORY + " WHERE status='FAIL'")).isEqualTo(4);
+        fixture.change = s -> s;
+        evidence.execute(null);
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isOne();
+        assertThat(cleanupLogs(output))
+                .containsExactlyInAnyOrder(
+                        "WARN tenantId=001 endAppliedNo=5 task=MILEAGE_CUTOFF reason=CALL_FAILED",
+                        "WARN tenantId=001 endAppliedNo=5 task=STATISTICS_CUTOFF reason=MISMATCH",
+                        "WARN tenantId=001 endAppliedNo=5 task=HANDOVER reason=MISMATCH",
+                        "WARN tenantId=001 endAppliedNo=5 task=PRESERVE reason=MISMATCH");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 D-TNT-49 양쪽 증빙 조회와 이관 목록 오류·계정 인수 대조 실패를 구분한다")
+    void migrationLogs(CapturedOutput output) {
+        cleaned();
+        fixture.change = s -> {
+            if (s.contains("scopes")) throw new IllegalStateException("SYNTHETIC_ACCOUNT");
+            return s;
+        };
+        evidence.execute(null);
+        fixture.change = s -> {
+            if (s.contains("storedResult")) throw new IllegalStateException("SYNTHETIC_ACCOUNT");
+            return s.replace("\"endAppliedNo\":5", "\"endAppliedNo\":4");
+        };
+        evidence.execute(null);
+        fixture.change = s -> s.replace("PAYMENT_HISTORY", "SYNTHETIC_UNKNOWN");
+        evidence.execute(null);
+        fixture.change = s -> s.replace("WAITING", "SYNTHETIC_RESULT");
+        evidence.execute(null);
+        assertThat(latest("ACCOUNT")).isEqualTo("FAIL");
+        assertThat(cleanupLogs(output))
+                .containsExactlyInAnyOrder(
+                        "WARN tenantId=001 endAppliedNo=5 task=INTEGRATION reason=CALL_FAILED",
+                        "WARN tenantId=001 endAppliedNo=5 task=INTEGRATION reason=MISMATCH",
+                        "WARN tenantId=001 endAppliedNo=5 task=ACCOUNT reason=CALL_FAILED",
+                        "WARN tenantId=001 endAppliedNo=5 task=ACCOUNT reason=CALL_FAILED",
+                        "WARN tenantId=001 endAppliedNo=5 task=MIGRATION_LIST reason=INVALID_RESPONSE",
+                        "WARN tenantId=001 endAppliedNo=5 task=ACCOUNT_PROOF reason=MISMATCH");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 D-TNT-51 마감 대조 중과 무응답 제외는 모두 보류하되 수준과 사유를 구분한다")
+    void pendingCutoffLogs(CapturedOutput output) {
+        cleaned();
+        fixture.change = s -> s.replace("Completed\":true", "Completed\":false")
+                .replace("COMPLETED", "ACTIVE")
+                .replace("\"pendingCount\":0", "\"pendingCount\":1")
+                .replace("\"2025-12-20T03:40:00+09:00\"", "null");
+        evidence.execute(null);
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isZero();
+        fixture.change = s -> s.replace("Completed\":true", "Completed\":false")
+                .replace("COMPLETED", "NO_RESPONSE")
+                .replace("\"closingDate\":\"2025-12-19\"", "\"closingDate\":null");
+        evidence.execute(null);
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isZero();
+        assertThat(cleanupLogs(output))
+                .containsExactlyInAnyOrder(
+                        "INFO tenantId=001 endAppliedNo=5 task=MILEAGE_CUTOFF reason=REMAINING",
+                        "INFO tenantId=001 endAppliedNo=5 task=STATISTICS_CUTOFF reason=REMAINING",
+                        "WARN tenantId=001 endAppliedNo=5 task=MILEAGE_CUTOFF reason=NO_RESPONSE",
+                        "WARN tenantId=001 endAppliedNo=5 task=STATISTICS_CUTOFF reason=NO_RESPONSE");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 이관 결과 다섯 업무를 구분하고 여러 범위의 같은 실패는 회차마다 한 번만 기록한다")
+    void readbackLogs(CapturedOutput output) {
+        cleaned();
+        fixture.change = s -> {
+            if (s.contains("\"scopes\"")) {
+                var root = json.readTree(s);
+                for (String key : List.of("scopes", "pendingLists")) {
+                    if (!root.has(key)) continue;
+                    var array = (tools.jackson.databind.node.ArrayNode) root.path(key);
+                    for (int i = array.size() - 1; i >= 0; i--) {
+                        array.add(json.readTree(array.path(i)
+                                .toString()
+                                .replace("\"org\"", "\"other\"")
+                                .replace("123456789abc", "123456789abd")
+                                .replace("\"initial\"", "\"initial2\"")
+                                .replace("\"adjust\"", "\"adjust2\"")
+                                .replace("\"ride\"", "\"ride2\"")
+                                .replace("\"pay\"", "\"pay2\"")));
+                    }
+                }
+                return root.toString();
+            }
+            if (s.contains("requestType") || s.contains("successionRequestId") || s.contains("reflectRequestId"))
+                throw new IllegalStateException("SYNTHETIC_RESULT X-Internal-Token");
+            return s;
+        };
+        for (int round = 1; round <= 2; round++) {
+            evidence.execute(null);
+            assertThat(count(HISTORY + " WHERE check_type='READBACK' AND status='FAIL'"))
+                    .isEqualTo(10 * round);
+            var lines = cleanupLogs(output);
+            assertThat(lines).hasSize(5 * round);
+            for (String task : List.of(
+                    "BILLING_SUCCESSION",
+                    "MILEAGE_MIGRATION",
+                    "MILEAGE_ADJUSTMENT",
+                    "RENTAL_HISTORY",
+                    "PAYMENT_HISTORY")) {
+                assertThat(Collections.frequency(
+                                lines, "WARN tenantId=001 endAppliedNo=5 task=" + task + " reason=CALL_FAILED"))
+                        .isEqualTo(round);
+            }
+        }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
     @DisplayName("F-TNT-12 E3 3초를 넘긴 지역만 보류하고 다음 지역은 처리한다")
-    void timeout() {
+    void timeout(CapturedOutput output) {
         end("001", true, true);
         end("002", true, false);
         var release = new CountDownLatch(1);
@@ -238,6 +451,8 @@ class CleanupIntegrationTest {
         } finally {
             release.countDown();
         }
+        assertThat(cleanupLogs(output))
+                .containsExactly("WARN tenantId=001 endAppliedNo=5 task=REPORT reason=NO_RESPONSE");
         assertThat(count("operation_history WHERE operation_type='CLEANUP' AND tenant_id='002'"))
                 .isOne();
         assertThat(count("tenant WHERE tenant_id='001' AND cleanup_completed_at IS NULL"))

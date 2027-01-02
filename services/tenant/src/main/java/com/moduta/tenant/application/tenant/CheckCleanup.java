@@ -1,5 +1,7 @@
 package com.moduta.tenant.application.tenant;
 
+import static com.moduta.tenant.application.tenant.CleanupLog.Reason.*;
+import static com.moduta.tenant.application.tenant.CleanupLog.Task.*;
 import static com.moduta.tenant.application.tenant.CleanupQueries.*;
 
 import com.moduta.common.persistence.DatabaseTime;
@@ -9,7 +11,6 @@ import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -20,7 +21,6 @@ import tools.jackson.databind.JsonNode;
 /** F-TNT-12 정리 확인. 등록 취소는 F-TNT-19에서 이미 정리를 마쳤다. */
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class CheckCleanup {
     private final Optional<CleanupPort> provider;
     private final JdbcClient jdbc;
@@ -41,14 +41,16 @@ public class CheckCleanup {
               AND cleanup_completed_at IS NULL ORDER BY tenant_id
             """).query(String.class).list();
         for (String id : candidates) {
+            var log = new CleanupLog(id);
             try {
                 var attempt = transaction.execute(s -> begin(id));
                 if (attempt.isEmpty()) continue;
                 var current = attempt.get();
-                if (!current.prepared() || ready(provider.get(), current.end()))
+                log.identify(current.end());
+                if (!current.prepared() || ready(provider.get(), current.end(), log))
                     transaction.executeWithoutResult(s -> complete(current));
             } catch (RuntimeException unavailable) {
-                log.warn("F-TNT-12 지자체 {} 정리 보류, 다음 회차에 재확인", id);
+                log.report(CLEANUP, INTERNAL_ERROR);
             }
         }
     }
@@ -69,31 +71,52 @@ public class CheckCleanup {
                 .map(token -> new Attempt(new End(id, area.applied()), state.prepared(), token));
     }
 
-    private boolean ready(CleanupPort port, End end) {
+    private boolean ready(CleanupPort port, End end, CleanupLog log) {
         var rental = start(() -> port.remainingRentals(end));
         var field = start(() -> port.fieldOperations(end));
         var report = start(() -> port.reports(end));
-        var r = rental.join();
-        var f = field.join();
-        var p = report.join();
-        if (!reflected(end, r) || !reflected(end, f) || !reflected(end, p)) return false;
-        OffsetDateTime.parse(text(r, "countedAt"));
-        OffsetDateTime.parse(text(f, "checkedAt"));
-        return number(r, "remainingCount") == 0
-                && yes(f, "isCleanupReady")
-                && number(f, "remainingTotal") == 0
-                && number(f, "activeSessionCount") == 0
-                && number(f, "openVisitCount") == 0
-                && number(f, "pendingScanCount") == 0
-                && number(f, "pendingHandoverBikeCount") == 0
-                && number(p, "openReportCount") == 0
-                && number(p, "pendingIntakeCount") == 0;
+        // 병렬로 시작한 세 조회 중 한 곳이 보류돼도 다른 곳의 사유를 빠뜨리지 않는다.
+        var rentalsReady = log.attempt(RENTAL, () -> {
+            var r = await(rental);
+            reflected(end, r, true);
+            OffsetDateTime.parse(text(r, "countedAt"));
+            return empty(number(r, "remainingCount"));
+        });
+        var fieldReady = log.attempt(FIELD_OPS, () -> {
+            var f = await(field);
+            reflected(end, f, false);
+            OffsetDateTime.parse(text(f, "checkedAt"));
+            boolean ready = yes(f, "isCleanupReady");
+            long total = number(f, "remainingTotal");
+            long details = number(f, "activeSessionCount")
+                    + number(f, "openVisitCount")
+                    + number(f, "pendingScanCount")
+                    + number(f, "pendingHandoverBikeCount");
+            require(total == details && ready == (total == 0));
+            return empty(total);
+        });
+        var reportsReady = log.attempt(REPORT, () -> {
+            var p = await(report);
+            reflected(end, p, true);
+            return empty(number(p, "openReportCount") + number(p, "pendingIntakeCount"));
+        });
+        return Boolean.TRUE.equals(rentalsReady)
+                && Boolean.TRUE.equals(fieldReady)
+                && Boolean.TRUE.equals(reportsReady);
     }
 
-    private boolean reflected(End end, JsonNode data) {
-        return end.tenantId().equals(text(data, "tenantId"))
-                && number(data, "appliedNo") >= end.endAppliedNo()
-                && yes(data, "isEndReflected");
+    private boolean empty(long remaining) {
+        if (remaining > 0) throw new Rejected(REMAINING);
+        return true;
+    }
+
+    private void reflected(End end, JsonNode data, boolean nullableAppliedNo) {
+        require(end.tenantId().equals(text(data, "tenantId")));
+        boolean reflected = yes(data, "isEndReflected");
+        // 대여·신고는 사본이 없으면 적용 번호가 null일 수 있다.
+        if (nullableAppliedNo && !reflected && data.path("appliedNo").isNull()) throw new Rejected(END_NOT_REFLECTED);
+        if (number(data, "appliedNo") < end.endAppliedNo()) throw new Rejected(APPLIED_NO_BEHIND);
+        if (!reflected) throw new Rejected(END_NOT_REFLECTED);
     }
 
     private void complete(Attempt attempt) {
