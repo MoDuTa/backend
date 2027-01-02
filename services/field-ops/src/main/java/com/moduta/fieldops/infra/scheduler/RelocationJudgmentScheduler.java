@@ -68,7 +68,24 @@ public class RelocationJudgmentScheduler {
 
         RefreshResult refreshed = refreshFieldStatus.execute();
         if (!refreshed.succeeded()) {
-            log.warn("10분 마감 보완 현장 현황 조회 실패로 회차 건너뜀 roundAt={} reason={}", roundAt, refreshed.failReason());
+            String failReason = refreshed.failReason() != null ? refreshed.failReason() : "RENTAL_FAILED";
+            log.warn("10분 마감 보완 현장 현황 조회 실패로 회차 실패 기록 roundAt={} reason={}", roundAt, failReason);
+            OffsetDateTime now = dbTime.now().atOffset(KST);
+            for (String centerId : pendingCenters) {
+                jdbc.sql("""
+                        insert into judgment_round(
+                            center_id, round_at, trigger_type, result, reason, started_at, finished_at
+                        ) values (
+                            :centerId, :roundAt, 'DEADLINE', 'FAILED', :reason, :now, :now
+                        )
+                        on conflict (center_id, round_at) do nothing
+                        """)
+                        .param("centerId", centerId)
+                        .param("roundAt", roundAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .param("reason", failReason)
+                        .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .update();
+            }
             return;
         }
 

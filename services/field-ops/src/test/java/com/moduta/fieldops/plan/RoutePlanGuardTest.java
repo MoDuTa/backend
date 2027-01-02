@@ -224,7 +224,9 @@ class RoutePlanGuardTest {
                 CENTER,
                 NOW,
                 PARAMS);
-        assertThat(blockedNew.routes().getFirst().visits()).hasSize(1);
+        assertThat(blockedNew.routes().getFirst().visits())
+                .extracting(RoutePlanGuard.ValidatedVisit::stationId)
+                .containsExactly("0101", "0102");
         assertThat(blockedNew
                         .routes()
                         .getFirst()
@@ -236,7 +238,7 @@ class RoutePlanGuardTest {
                 .isEqualTo(3);
         assertThat(blockedNew.droppedTasks())
                 .extracting(RoutePlanGuard.DroppedTask::nodeId)
-                .containsExactly("a2", "tb");
+                .containsExactly("a2");
 
         // 본인 WORKING 방문에 이미 배정된 두 번째 작업(workingNodeIds 포함)은 허용하고, 타 기사의 previous=true 작업은 차단한다
         var ownWorkingBroken = TaskNode.of("w-broken", "0101", STATION_A, TaskWorkType.BROKEN_RECOVER, 1, 2, true);

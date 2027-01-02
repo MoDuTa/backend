@@ -1117,8 +1117,9 @@ class CommitCenterRoutePlanIntegrationTest {
                 .single();
         assertThat(unassignedS2).isEqualTo("2:CAPACITY");
 
-        // 2) routeConflictStations(종료 세션 기사의 신규 노선 경유)에 기존 배정 잔여량(3대)이 남아 있고
-        //    droppedTasks에 같은 대여소·작업 5대가 들어오면 잔여 3대를 차감해 2대만 미배정 저장
+        // 2) routeConflictStations(종료 세션 기사의 신규 노선 경유)에 보존된 AUTO PLANNED 잔여량(3대)이 남아 있고
+        //    droppedTasks(5대) + 건너뛴 기사의 신규 배정(2대)이 합산되면 보존된 AUTO PLANNED 3대만 차감해 4대 미배정 저장
+        //    (MANUAL 보존분은 RunCenterJudgment 후보 생성 시 이미 차감되므로 이중 차감하지 않음)
         jdbc.sql("update driver set active_session_id = null where driver_id = ?")
                 .param(DRIVER_1)
                 .update();
@@ -1129,7 +1130,7 @@ class CommitCenterRoutePlanIntegrationTest {
                 .update();
         jdbc.sql("""
                 insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
-                values ('v-d2-s3', :d2, :s2, :c, 'STATION', :st3, 1, 'PLANNED', 'MANUAL', false, :now, 1)
+                values ('v-d2-s3', :d2, :s2, :c, 'STATION', :st3, 1, 'PLANNED', 'AUTO', false, :now, 1)
                 """)
                 .param("d2", DRIVER_2)
                 .param("s2", SESSION_2)
@@ -1139,7 +1140,7 @@ class CommitCenterRoutePlanIntegrationTest {
                 .update();
         jdbc.sql("""
                 insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
-                values ('t-d2-s3', :c, :st3, 'NORMAL_DEPLOY', 'v-d2-s3', 'OPEN', 3, 0, 3, 'AI_TARGET', 'MANUAL', 0)
+                values ('t-d2-s3', :c, :st3, 'NORMAL_DEPLOY', 'v-d2-s3', 'OPEN', 3, 0, 3, 'AI_TARGET', 'AUTO', 0)
                 """).param("c", CENTER_A).param("st3", S3).update();
 
         var dedRes = commitCenterRoutePlan.execute(new CommitCommand(
@@ -1174,8 +1175,8 @@ class CommitCenterRoutePlanIntegrationTest {
                    and visit_id is null
                    and status = 'OPEN'
                 """).param(S3).query(Integer.class).single();
-        // droppedTasks(5) - 기존 배정 잔여량(3) = 2대만 미배정으로 저장됨
-        assertThat(deductedUnassigned).isEqualTo(2);
+        // droppedTasks(5) + 건너뛴 DRIVER_1(2) - 보존된 AUTO PLANNED 잔여량(3) = 4대
+        assertThat(deductedUnassigned).isEqualTo(4);
     }
 
     private void insertStation(String stationId, double lat, double lon) {

@@ -316,14 +316,25 @@ public final class RoutePlanGuard {
 
             // 비연속 재방문(A→B→A) 및 WORKING 대여소에 신규·타 기사 작업 추가/재방문 차단(uq_visit_open_station, T08 7.1절)
             // 단, 진행 중인 WORKING 대여소에서는 이 기사의 잠금 노드(lockedNodeId)와 본인 기존 배정 노드(workingNodeIds)만 선두 허용한다.
+            // 작업 중 대여소에 추가 필요량(신규)이나 타 기사 노드가 붙은 경우에는 그 단일 노드만 미배정으로 빼고 뒤 방문은 유지한다.
             boolean isLeadingWorkingOwnNode = workingStationId != null
                     && workingStationId.equals(stationId)
                     && (visits.isEmpty() || workingStationId.equals(lastStationId))
                     && allowedWorkingNodeIds.contains(node.nodeId());
-            boolean isConsecutiveSameStation = stationId.equals(lastStationId) && !stationId.equals(workingStationId);
-            if (!isLeadingWorkingOwnNode
-                    && !isConsecutiveSameStation
-                    && (visitedStations.contains(stationId) || stationId.equals(workingStationId))) {
+            if (!isLeadingWorkingOwnNode && stationId.equals(workingStationId)) {
+                if (!workingNodeIds.contains(node.nodeId())) {
+                    droppedOut.add(new DroppedTask(
+                            node.nodeId(),
+                            node.stationId(),
+                            node.workType(),
+                            node.quantity(),
+                            node.priority(),
+                            "CAPACITY"));
+                }
+                continue;
+            }
+            boolean isConsecutiveSameStation = stationId.equals(lastStationId);
+            if (!isLeadingWorkingOwnNode && !isConsecutiveSameStation && visitedStations.contains(stationId)) {
                 dropRemaining(steps, idx, "CAPACITY", workingNodeIds, droppedOut);
                 break;
             }

@@ -932,7 +932,8 @@ public class CommitCenterRoutePlan {
                             a.quantity() + b.quantity(), Math.min(a.priority(), b.priority()), a.erdReason()));
         }
 
-        // 건너뛴 기사의 신규 대여소 작업(기존 배정이 전혀 없는 작업)은 유실되지 않도록 CAPACITY 미배정으로 전환
+        // 건너뛴 기사의 신규 대여소 작업은 유실되지 않도록 CAPACITY 미배정 후보에 합산한다.
+        // 동일 대여소에 보존된 AUTO PLANNED 배정량이 있으면 아래 routeConflictStations 차감에서 자동 제외된다.
         for (ValidatedDriverRoute route : command.routes()) {
             if (!skippedDrivers.contains(route.driverId())) {
                 continue;
@@ -949,9 +950,6 @@ public class CommitCenterRoutePlan {
                         continue;
                     }
                     StationWorkKey key = new StationWorkKey(v.stationId(), t.workType());
-                    if (actualPending.getOrDefault(key, 0) > 0) {
-                        continue;
-                    }
                     unassignedByKey.merge(
                             key,
                             new UnassignedAggregate(t.quantity(), t.priority(), "CAPACITY"),
@@ -967,8 +965,9 @@ public class CommitCenterRoutePlan {
             UnassignedAggregate agg = entry.getValue();
             int effectiveQty = agg.quantity();
             if (routeConflictStations.contains(key.stationId())) {
-                int retainedPending = queryAssignedPendingQty(centerId, key.stationId(), key.workType());
-                effectiveQty = Math.max(0, effectiveQty - retainedPending);
+                // MANUAL·WORKING 보존량은 후보 생성 단계에서 이미 차감되므로, 확정 시 보존된 AUTO PLANNED 잔여량만 차감한다.
+                int retainedAutoPlanned = queryRetainedAutoPlannedPendingQty(centerId, key.stationId(), key.workType());
+                effectiveQty = Math.max(0, effectiveQty - retainedAutoPlanned);
                 if (effectiveQty == 0) {
                     continue;
                 }
@@ -1257,15 +1256,17 @@ public class CommitCenterRoutePlan {
         return driverId + "#" + slotIdx + "#" + workType;
     }
 
-    private int queryAssignedPendingQty(String centerId, String stationId, TaskWorkType workType) {
+    private int queryRetainedAutoPlannedPendingQty(String centerId, String stationId, TaskWorkType workType) {
         Integer pending = jdbc.sql("""
-                select coalesce(sum(greatest(0, assigned_qty - done_qty)), 0)
-                  from visit_task
-                 where center_id = :centerId
-                   and station_id = :stationId
-                   and work_type = :workType
-                   and status = 'OPEN'
-                   and visit_id is not null
+                select coalesce(sum(greatest(0, vt.assigned_qty - vt.done_qty)), 0)
+                  from visit_task vt
+                  join visit v on v.visit_id = vt.visit_id
+                 where vt.center_id = :centerId
+                   and vt.station_id = :stationId
+                   and vt.work_type = :workType
+                   and vt.status = 'OPEN'
+                   and vt.origin = 'AUTO'
+                   and v.status = 'PLANNED'
                 """)
                 .param("centerId", centerId)
                 .param("stationId", stationId)
