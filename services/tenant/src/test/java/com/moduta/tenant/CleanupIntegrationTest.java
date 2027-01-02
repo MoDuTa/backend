@@ -14,6 +14,7 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
@@ -252,15 +253,21 @@ class CleanupIntegrationTest {
     }
 
     private void overlap(String field, Runnable first, Runnable second, boolean failSecond) throws Exception {
+        overlap(field, 1, first, second, failSecond);
+    }
+
+    private void overlap(String field, int blockAt, Runnable first, Runnable second, boolean failSecond)
+            throws Exception {
         var blocked = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var initial = new AtomicBoolean(true);
+        var calls = new AtomicInteger();
         fixture.change = s -> {
             if (s.contains(field)) {
-                if (initial.compareAndSet(true, false)) {
+                int call = calls.incrementAndGet();
+                if (call == blockAt) {
                     blocked.countDown();
                     await(release);
-                } else if (failSecond) throw new IllegalStateException();
+                } else if (call > blockAt && failSecond) throw new IllegalStateException();
             }
             return s;
         };
@@ -653,16 +660,328 @@ class CleanupIntegrationTest {
     @Autowired
     RefreshRentalHandover refresh;
 
+    private static final Instant NEXT_DAY = VERIFIED.plus(Duration.ofDays(1));
+
+    private String delayedSwitchResponse() {
+        return RentalHandoverCheckTest.DATA
+                .replace("endAppliedNo\":3", "endAppliedNo\":5")
+                .replace("2025-12-19", "2025-12-20")
+                .replace("T06:00", "T17:00");
+    }
+
+    private void prepareSwitch() {
+        when(rental.current("001")).thenReturn(ApiResponse.of(json.readTree(delayedSwitchResponse())));
+    }
+
+    private boolean observe() {
+        when(clock.now()).thenReturn(Instant.parse("2025-12-21T00:00:00Z"));
+        var a = new Pod("a", "v1", 410, 0, true, 200, null, true, "2025-12-21T08:30:00+09:00");
+        var b = new Pod("b", "v1", 410, 0, true, 200, null, true, "2025-12-21T08:30:00+09:00");
+        var key = new Key("001", 5, "proof", 1L);
+        var at = clock.now().minusSeconds(1200);
+        gateway.execute(key, new Completion(Type.WITH_HISTORY, "obs", null, List.of(a, b), at));
+        return observations
+                .execute(new Observation(key, "obs", "v1", Set.of(a, b), at))
+                .isPresent();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("F-TNT-12 D-TNT-49 전환 인지가 하루 늦어도 동일 자료의 정기 재수집 여부와 무관하게 최초 승인한다")
+    void delayedSwitch(boolean recollect) {
+        cleaned();
+        evidence.execute(null);
+        assertThat(count(HISTORY + " WHERE status='PASS'")).isEqualTo(11);
+        prepareSwitch();
+        when(clock.now()).thenReturn(NEXT_DAY);
+        if (recollect) evidence.execute(null);
+        boolean approved = observe();
+        assertThat(count(HISTORY + " WHERE check_type IN ('HANDOVER','ACCOUNT_PROOF','READBACK')"
+                        + " AND checked_at>'2025-12-20 17:00+09'"))
+                .as("전환 후 새로 쓴 증빙 수 (최초 승인 %s)", approved)
+                .isZero();
+        assertThat(approved).isTrue();
+    }
+
+    @Test
+    @DisplayName("F-TNT-12 보존만 실패한 뒤 전환을 확인하면 정기·지정 실행 모두 보류하고 원복 확인 뒤 재수집한다")
+    void preservationFailureBeforeSwitchDetection() {
+        cleaned();
+        evidence.execute(null);
+        assertThat(count(HISTORY + " WHERE status='PASS'")).isEqualTo(11);
+        prepareSwitch();
+        when(clock.now()).thenReturn(NEXT_DAY);
+        fixture.change = s -> {
+            if (s.equals("preserve-1")) throw new IllegalStateException();
+            return s;
+        };
+        evidence.execute(null);
+        assertThat(count(HISTORY + " WHERE status<>'PASS'")).isOne();
+        assertThat(count(HISTORY + " WHERE check_type='PRESERVE' AND status='FAIL'"))
+                .isOne();
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isOne();
+        assertThat(observe()).isFalse();
+
+        fixture.change = s -> s;
+        fixture.calls.clear();
+        when(clock.now()).thenReturn(NEXT_DAY.plus(Duration.ofDays(1)));
+        evidence.execute(null);
+        evidence.execute("001");
+        assertThat(fixture.calls).isEmpty();
+        assertThat(jdbc.sql("""
+            SELECT status FROM decommission_check_history
+            WHERE tenant_id='001' AND check_type='PRESERVE' AND target_key='ALL'
+            ORDER BY check_id DESC LIMIT 1
+            """).query(String.class).single()).isEqualTo("FAIL");
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isZero();
+
+        var rollback = delayedSwitchResponse()
+                .replace("isSwitched\":true", "isSwitched\":false")
+                .replace("\"2025-12-20T17:00:00+09:00\"", "null")
+                .replace("invalidatedAt\":null", "invalidatedAt\":\"2025-12-22T04:00:00+09:00\"");
+        when(rental.current("001")).thenReturn(ApiResponse.of(json.readTree(rollback)));
+        var updated = refresh.execute(
+                handover.execute("001", 5).orElseThrow(), RefreshRentalHandover.Purpose.GATEWAY_PREPARATION);
+        assertThat(updated.orElseThrow().verification().invalidatedAt()).isNotNull();
+        evidence.execute(null);
+        assertThat(fixture.calls).contains("preservation");
+        assertThat(count(HISTORY
+                        + " WHERE check_type='PRESERVE' AND status='PASS' AND checked_at='2025-12-22 05:00+09'"))
+                .isOne();
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-TNT-12 두 번째 전량 조회 중 독립 관측이 일치해도 보존 확인은 대기 상태이고 최초 승인을 보류한다")
+    void observationDuringSecondRead() throws Exception {
+        cleaned();
+        evidence.execute(null);
+        assertThat(count(HISTORY + " WHERE status='PASS'")).isEqualTo(11);
+        prepareSwitch();
+        when(clock.now()).thenReturn(NEXT_DAY);
+        fixture.calls.clear();
+        overlap(
+                "pendingLists",
+                2,
+                () -> evidence.execute(null),
+                () -> {
+                    assertThat(Collections.frequency(fixture.calls, "integration"))
+                            .isEqualTo(2);
+                    assertThat(fixture.calls).contains("preservation");
+                    assertThat(count("tenant WHERE cutoffs_verified(tenant_id)"))
+                            .isOne();
+                    assertThat(observe()).isFalse();
+                    assertThat(count(HISTORY
+                                    + " WHERE check_type='GATEWAY' AND target_key LIKE 'OBS:%' AND status='PASS'"))
+                            .isOne();
+                    assertThat(count(HISTORY + " WHERE status='PENDING'")).isOne();
+                    assertThat(count(HISTORY + " WHERE check_type='PRESERVE' AND status='PENDING'"))
+                            .isOne();
+                    assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'"))
+                            .isZero();
+                },
+                false);
+        assertThat(count(HISTORY + " WHERE status='PENDING'")).isZero();
+        assertThat(count(HISTORY + " WHERE check_type='PRESERVE' AND status='FAIL'"))
+                .isOne();
+        assertThat(count("teardown_approval")).isZero();
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isZero();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    @DisplayName("F-TNT-12 D-TNT-51 양쪽 마감 실패 후 전환 기록 유무와 관계없이 다음 날 정기·지정 조회로 복구한다")
+    void failedCutoffs(boolean switched, boolean targeted) {
+        cleaned();
+        fixture.change = s -> s.replace("COMPLETED", "ACTIVE");
+        evidence.execute(null);
+        assertThat(latest("MILEAGE")).isEqualTo("FAIL");
+        assertThat(latest("RENTAL")).isEqualTo("FAIL");
+        prepareSwitch();
+        when(clock.now()).thenReturn(NEXT_DAY);
+        if (switched) {
+            var result = refresh.execute(
+                    handover.execute("001", 5).orElseThrow(), RefreshRentalHandover.Purpose.GATEWAY_PREPARATION);
+            assertThat(result.orElseThrow().verification().isSwitched()).isTrue();
+        }
+        fixture.calls.clear();
+        fixture.change = s -> s;
+        evidence.execute(targeted ? "001" : null);
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id) AND cleanup_completed_at='2025-12-19 02:00+09'"))
+                .as("호출 %s, 마일리지 %s, 통계 %s", fixture.calls, latest("MILEAGE"), latest("RENTAL"))
+                .isOne();
+        assertThat(fixture.calls).contains("mileage", "statistics");
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isZero();
+        if (switched) {
+            assertThat(fixture.calls).containsExactly("mileage", "statistics");
+            fixture.calls.clear();
+            evidence.execute(null);
+            evidence.execute("001");
+            assertThat(fixture.calls).isEmpty();
+            assertThat(observe()).isTrue();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"isCompleted", "isAllCompleted"})
+    @DisplayName("F-TNT-12 D-TNT-51 이전에 양쪽 마감이 통과했어도 최신 한쪽이 실패하면 독립 관측 후에도 철거를 보류한다")
+    void oneFailedCutoff(String field) {
+        cleaned();
+        evidence.execute(null);
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isOne();
+        when(clock.now()).thenReturn(VERIFIED.plusSeconds(3600));
+        fixture.change = s -> s.replace(field, "missing");
+        evidence.execute(null);
+        assertThat(latest("MILEAGE")).isEqualTo(field.equals("isCompleted") ? "FAIL" : "PASS");
+        assertThat(latest("RENTAL")).isEqualTo(field.equals("isAllCompleted") ? "FAIL" : "PASS");
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isZero();
+        prepareSwitch();
+        assertThat(observe()).isFalse();
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isZero();
+        fixture.calls.clear();
+        fixture.change = s -> s;
+        when(clock.now()).thenReturn(NEXT_DAY.plus(Duration.ofDays(1)));
+        evidence.execute(field.equals("isCompleted") ? "001" : null);
+        assertThat(fixture.calls).containsExactly("mileage", "statistics");
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isOne();
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"account", "guidance", "payment", "missing", "invalid", "first", "manual", "scope"})
+    @DisplayName("F-TNT-12 D-TNT-49 전환 인지 전 대상·명단 변경, 누락·실패 또는 최초 수집이면 전환 전 검증으로 인정하지 않는다")
+    void noPreSwitchProof(String reason) {
+        cleaned();
+        if (!reason.equals("first")) evidence.execute(null);
+        prepareSwitch();
+        when(clock.now()).thenReturn(NEXT_DAY);
+        fixture.change = s -> switch (reason) {
+            case "account" -> s.replace("synthetic-account", "synthetic-new");
+            case "manual" -> s.replace("transfer-1", "transfer-2");
+            case "scope" -> s.replace("\"org\"", "\"other\"");
+            case "guidance" -> s.replace("\"guidance\":{\"listVersion\":1", "\"guidance\":{\"listVersion\":2");
+            case "payment" ->
+                s.replace(
+                        pending("PAYMENT_HISTORY", "pay"),
+                        pending("PAYMENT_HISTORY", "another").replace("Version\":1", "Version\":2"));
+            case "missing" -> s.replace("pendingLists", "missing");
+            case "invalid" -> s.replace("\"isVerified\":true", "\"isVerified\":false");
+            default -> s;
+        };
+        evidence.execute(null);
+        if (reason.equals("missing")) assertThat(latest("SCOPES")).isEqualTo("FAIL");
+        if (reason.equals("invalid")) assertThat(latest("ACCOUNT")).isEqualTo("FAIL");
+        assertThat(observe()).isFalse();
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-TNT-12 D-TNT-51 전환 후 경합에서 늦은 마감 통과는 새 실패를 덮지 않고 다음 회차에만 복구한다")
+    void switchedCutoffRace() throws Exception {
+        cleaned();
+        fixture.change = s -> s.replace("isCompleted", "missing");
+        evidence.execute(null);
+        recordSwitch(true);
+        when(clock.now()).thenReturn(NEXT_DAY);
+        fixture.calls.clear();
+        overlap("noResponseDays", () -> evidence.execute(null), () -> evidence.execute("001"), true);
+        assertThat(latest("MILEAGE")).isEqualTo("FAIL");
+        assertThat(latest("RENTAL")).isEqualTo("PASS");
+        assertThat(count(HISTORY + " WHERE status='PENDING'")).isZero();
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isZero();
+        fixture.change = s -> s;
+        when(clock.now()).thenReturn(NEXT_DAY.plus(Duration.ofDays(1)));
+        evidence.execute(null);
+        assertThat(fixture.calls).containsOnly("mileage", "statistics");
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isOne();
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-TNT-12 전환 후 새 마감이 통과해 최초 승인까지 끝나도 늦은 실행은 자기 시도만 실패로 닫는다")
+    void lateAfterApproval() throws Exception {
+        cleaned();
+        fixture.change = s -> s.replace("isCompleted", "missing");
+        evidence.execute(null);
+        prepareSwitch();
+        when(clock.now()).thenReturn(NEXT_DAY);
+        var result = refresh.execute(
+                handover.execute("001", 5).orElseThrow(), RefreshRentalHandover.Purpose.GATEWAY_PREPARATION);
+        assertThat(result.orElseThrow().verification().isSwitched()).isTrue();
+        overlap(
+                "noResponseDays",
+                () -> evidence.execute(null),
+                () -> {
+                    evidence.execute("001");
+                    assertThat(observe()).isTrue();
+                },
+                false);
+        assertThat(count(HISTORY + " WHERE status='PENDING'")).isZero();
+        assertThat(count("tenant WHERE cutoffs_verified(tenant_id)")).isOne();
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-TNT-12 D-TNT-49 비교값이 없는 구형 계정 증빙은 건수와 명단 버전이 같아도 다시 검증한다")
+    void legacyAccountReference() {
+        cleaned();
+        evidence.execute(null);
+        assertThat(jdbc.sql("""
+            UPDATE decommission_check_history SET evidence_ref='API-ITG-10/API-ACC-77:' || check_id
+            WHERE tenant_id='001' AND check_type='ACCOUNT_PROOF' AND status='PASS'
+            """).update()).isOne();
+        when(clock.now()).thenReturn(NEXT_DAY);
+        evidence.execute(null);
+        assertThat(count(HISTORY + " WHERE check_type='ACCOUNT_PROOF' AND status='PASS'"
+                        + " AND checked_at='2025-12-21 05:00+09' AND evidence_ref LIKE '%:sha256:%'"))
+                .isOne();
+        prepareSwitch();
+        assertThat(observe()).isFalse();
+    }
+
+    @Test
+    @DisplayName("F-TNT-12 D-TNT-49 정기 대조는 계정 원문 없이 같은 근거를 유지하고 지정 실행은 전량 재검증한다")
+    void explicitRecheck() {
+        cleaned();
+        evidence.execute(null);
+        when(clock.now()).thenReturn(VERIFIED.plusSeconds(60));
+        fixture.calls.clear();
+        evidence.execute(null);
+        assertThat(fixture.calls).contains("account", "integration", "handover").doesNotContain("payments", "rides");
+        assertThat(
+                        count(
+                                HISTORY
+                                        + " WHERE check_type='ACCOUNT_PROOF' AND evidence_ref ~ '^API-ITG-10/API-ACC-77:sha256:[a-f0-9]{64}$'"))
+                .isOne();
+        assertThat(count(HISTORY + " WHERE check_type IN ('HANDOVER','ACCOUNT_PROOF','READBACK')"))
+                .isEqualTo(8);
+        assertThat(count(HISTORY + " WHERE evidence_ref LIKE '%synthetic-%'")).isZero();
+        fixture.calls.clear();
+        evidence.execute("001");
+        assertThat(fixture.calls).contains("payments", "rides", "billing", "MIGRATION", "ADJUSTMENT");
+        assertThat(count(HISTORY + " WHERE check_type IN ('HANDOVER','ACCOUNT_PROOF','READBACK') AND status='PASS'"))
+                .isEqualTo(16);
+    }
+
     private void recordSwitch(boolean switched) {
-        var response = RentalHandoverCheckTest.DATA.replace("endAppliedNo\":3", "endAppliedNo\":5");
+        recordRental(1, switched, !switched);
+    }
+
+    private void recordRental(int round, boolean switched, boolean invalidated) {
+        var response = RentalHandoverCheckTest.DATA
+                .replace("endAppliedNo\":3", "endAppliedNo\":5")
+                .replace("verifyRound\":1", "verifyRound\":" + round);
         if (!switched)
             response = response.replace("isSwitched\":true", "isSwitched\":false")
-                    .replace("\"2025-12-19T06:00:00+09:00\"", "null")
-                    .replace("invalidatedAt\":null", "invalidatedAt\":\"2025-12-19T07:00:00+09:00\"");
+                    .replace("\"2025-12-19T06:00:00+09:00\"", "null");
+        if (invalidated)
+            response = response.replace("invalidatedAt\":null", "invalidatedAt\":\"2025-12-19T07:00:00+09:00\"");
         when(rental.current("001")).thenReturn(ApiResponse.of(json.readTree(response)));
         var updated = refresh.execute(
                 handover.execute("001", 5).orElseThrow(), RefreshRentalHandover.Purpose.GATEWAY_PREPARATION);
         assertThat(updated.orElseThrow().verification().isSwitched()).isEqualTo(switched);
+        assertThat(updated.orElseThrow().verification().verifyRound()).isEqualTo(round);
+        assertThat(updated.orElseThrow().verification().invalidatedAt() != null).isEqualTo(invalidated);
     }
 
     @Test
@@ -679,6 +998,54 @@ class CleanupIntegrationTest {
         fixture.change = s -> s;
         evidence.execute(null);
         assertThat(latest("SCOPES")).isEqualTo("PASS");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "noResponseDays,absent",
+        "reflectRequestId,absent",
+        "reflectRequestId,sameRound",
+        "reflectRequestId,newRound"
+    })
+    @DisplayName("F-TNT-12 수집 중 조회 전환과 원복이 모두 끝나도 전환 전 시작한 응답은 버리고 다음 회차에 복구한다")
+    void rollbackDuringCollection(String field, String previous) throws Exception {
+        cleaned();
+        if (!previous.equals("absent")) recordRental(1, false, false);
+        overlap(
+                field,
+                () -> evidence.execute(null),
+                () -> {
+                    recordSwitch(true);
+                    recordSwitch(false);
+                    if (previous.equals("newRound")) recordRental(2, false, false);
+                },
+                false);
+        assertThat(latest("SCOPES")).isEqualTo("FAIL");
+        assertThat(count(HISTORY + " WHERE status='PENDING'")).isZero();
+        assertThat(count(HISTORY + " WHERE check_type IN ('ACCOUNT_PROOF','READBACK') AND status='PASS'"))
+                .isZero();
+        fixture.change = s -> s;
+        evidence.execute(null);
+        assertThat(latest("SCOPES")).isEqualTo("PASS");
+        assertThat(latest("ACCOUNT")).isEqualTo("PASS");
+        assertThat(count(HISTORY + " WHERE check_type='READBACK' AND status='PASS'"))
+                .isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("F-TNT-12 두 실행에서 뒤늦은 이관 성공은 새 실패를 덮지 않고 다음 회차에 실패 업무만 복구한다")
+    void lateReadback() throws Exception {
+        cleaned();
+        overlap("\"outcome\":\"NONE\"", () -> evidence.execute(null), () -> evidence.execute("001"), true);
+        assertThat(count(HISTORY + " WHERE check_type='READBACK' AND target_key LIKE '%PAYMENT%' AND status='PASS'"))
+                .isZero();
+        assertThat(count(HISTORY + " WHERE status='PENDING'")).isZero();
+        fixture.calls.clear();
+        fixture.change = s -> s;
+        evidence.execute(null);
+        assertThat(fixture.calls).contains("payments").doesNotContain("billing", "rides", "ADJUSTMENT", "MIGRATION");
+        assertThat(count(HISTORY + " WHERE check_type='READBACK' AND status='PASS'"))
+                .isEqualTo(5);
     }
 
     @Test

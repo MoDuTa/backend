@@ -22,53 +22,66 @@ class CleanupEvidenceHistory {
     private final JsonMapper json;
     private final DatabaseTime clock;
 
-    record Area(End end, Instant cleaned) {
+    record Area(End end, Instant cleaned, int verifyRound, boolean invalidated, boolean switched) {
         LocalDate deadline() {
             return cleaned.atOffset(StatusReservations.KST).toLocalDate();
         }
     }
 
-    record Attempt(Area area, long scopes, long mileage, long statistics, long handover, long preservation) {}
+    record Attempt(Area area, long mileage, long statistics, OptionalLong preservation) {}
 
-    record Batch(Map<Scope, Long> accounts, Map<Target, Long> readbacks) {}
+    record Batch(Map<Scope, Long> accounts, Map<Target, Long> readbacks, boolean unchanged) {}
 
     private static final String ELIGIBLE = """
         FROM tenant t JOIN status_history h ON h.tenant_id=t.tenant_id AND h.applied_no=t.applied_status_change_no
+        LEFT JOIN rental_handover_check r ON r.tenant_id=t.tenant_id AND r.end_applied_no=h.applied_no
         WHERE t.operation_status='ENDED' AND h.operation_status='ENDED' AND t.termination_type='NORMAL'
-          AND t.cleanup_completed_at IS NOT NULL AND NOT EXISTS
+          AND t.cleanup_completed_at IS NOT NULL
+        """;
+
+    private static final String BEFORE_TEARDOWN = """
+          AND NOT EXISTS
             (SELECT FROM infrastructure_job j WHERE j.tenant_id=t.tenant_id AND j.job_type='TEARDOWN')
-          AND NOT EXISTS (SELECT FROM rental_handover_check r WHERE r.tenant_id=t.tenant_id
-                AND r.end_applied_no=t.applied_status_change_no AND r.switched_at IS NOT NULL)
         """;
 
     List<String> waiting() {
-        // 후보 조회와 지자체 잠금 이후에 모두 전환 여부를 확인한다(#835).
-        return jdbc.sql("SELECT t.tenant_id " + ELIGIBLE + " ORDER BY t.tenant_id")
+        return jdbc.sql("SELECT t.tenant_id " + ELIGIBLE + BEFORE_TEARDOWN
+                        + " AND (r.switched_at IS NULL OR NOT cutoffs_verified(t.tenant_id)) ORDER BY t.tenant_id")
                 .query(String.class)
                 .list();
     }
 
-    private Optional<Area> lock(String tenant) {
+    private Optional<Area> lock(String tenant, boolean starting) {
         jdbc.sql("SELECT tenant_id FROM tenant WHERE tenant_id=? FOR UPDATE")
                 .param(tenant)
                 .query(String.class)
                 .optional();
-        return jdbc.sql("SELECT h.applied_no,t.cleanup_completed_at " + ELIGIBLE + " AND t.tenant_id=?")
+        return jdbc.sql("""
+                SELECT h.applied_no,t.cleanup_completed_at,coalesce(r.verify_round,0),
+                    r.invalidated_at IS NOT NULL,r.switched_at IS NOT NULL
+                """ + ELIGIBLE + (starting ? BEFORE_TEARDOWN : "") + " AND t.tenant_id=?")
                 .param(tenant)
                 .query((r, n) -> new Area(
-                        new End(tenant, r.getLong(1)), r.getTimestamp(2).toInstant()))
+                        new End(tenant, r.getLong(1)),
+                        r.getTimestamp(2).toInstant(),
+                        r.getInt(3),
+                        r.getBoolean(4),
+                        r.getBoolean(5)))
                 .optional();
     }
 
     Optional<Attempt> begin(String tenant) {
-        return lock(tenant)
+        return lock(tenant, true)
+                .filter(area -> !area.switched()
+                        || !jdbc.sql("SELECT cutoffs_verified(?)")
+                                .param(tenant)
+                                .query(Boolean.class)
+                                .single())
                 .map(area -> new Attempt(
                         area,
-                        pending(tenant, "HANDOVER", "SCOPES"),
                         pending(tenant, "MILEAGE", "MILEAGE"),
                         pending(tenant, "STATISTICS", "RENTAL"),
-                        pending(tenant, "HANDOVER", "ALL"),
-                        pending(tenant, "PRESERVE", "ALL")));
+                        area.switched() ? OptionalLong.empty() : OptionalLong.of(pending(tenant, "PRESERVE", "ALL"))));
     }
 
     private long pending(String tenant, String kind, String target) {
@@ -84,51 +97,39 @@ class CleanupEvidenceHistory {
 
     boolean current(Attempt a, @Nullable Batch batch) {
         String tenant = a.area().end().tenantId();
-        if (lock(tenant).filter(a.area()::equals).isEmpty()) {
-            // 수집 중 전환되면 자체 시도만 실패로 닫는다. 이전 PASS로 자동 복귀하지 않는다.
-            if (jdbc.sql("""
-                 SELECT EXISTS (SELECT FROM rental_handover_check r JOIN tenant t USING(tenant_id)
-                   WHERE t.tenant_id=? AND t.applied_status_change_no=r.end_applied_no
-                     AND t.cleanup_completed_at IS NOT NULL AND r.end_applied_no=? AND r.switched_at IS NOT NULL)
-                 """)
-                    .params(tenant, a.area().end().endAppliedNo())
-                    .query(Boolean.class)
-                    .single()) {
-                for (long id : List.of(a.scopes(), a.handover(), a.preservation(), a.mileage(), a.statistics()))
-                    finish(a, id, null, null);
-                if (batch != null) {
-                    batch.accounts().values().forEach(id -> finish(a, id, null, null));
-                    batch.readbacks().values().forEach(id -> finish(a, id, null, null));
-                }
-            }
-            return false;
+        // 새 실행이 먼저 승인까지 끝냈어도 이전 실행의 미완료 시도는 닫는다.
+        var current = lock(tenant, false);
+        if (current.isEmpty() || !current.get().end().equals(a.area().end())) return false;
+        // 두 종류의 수집 모두 마감 시도 번호를 먼저 발급한다. 원복 뒤에는 switched_at만으로 구분할 수 없다.
+        boolean latest =
+                jdbc.sql("""
+            SELECT check_id=? FROM decommission_check_history
+            WHERE tenant_id=? AND check_type='MILEAGE' AND target_key='MILEAGE' ORDER BY check_id DESC LIMIT 1
+            """).params(a.mileage(), tenant).query(Boolean.class).single();
+        if (latest && current.get().equals(a.area())) return true;
+
+        // 늦은 실행은 자신이 발급한 미완료 시도만 닫는다.
+        finish(a, a.mileage(), null, null);
+        finish(a, a.statistics(), null, null);
+        a.preservation().ifPresent(id -> finish(a, id, null, null));
+        if (latest && !a.area().switched()) handover(a, null, null);
+        if (batch != null) {
+            batch.accounts().values().forEach(id -> finish(a, id, null, null));
+            batch.readbacks().values().forEach(id -> finish(a, id, null, null));
         }
-        return jdbc.sql("""
-            SELECT check_id=? AND status='PENDING' FROM decommission_check_history
-            WHERE tenant_id=? AND check_type='HANDOVER' AND target_key='SCOPES' ORDER BY check_id DESC LIMIT 1
-            """).params(a.scopes(), tenant).query(Boolean.class).single();
+        return false;
     }
 
-    Optional<Batch> prepare(Attempt a, MigrationEvidence data, boolean force) {
+    void handover(Attempt a, @Nullable String manual, @Nullable String scopes) {
+        String tenant = a.area().end().tenantId();
+        finish(a, pending(tenant, "HANDOVER", "ALL"), manual, null);
+        finish(a, pending(tenant, "HANDOVER", "SCOPES"), scopes, null);
+    }
+
+    Optional<Batch> prepare(Attempt a, MigrationEvidence data, boolean force, @Nullable String manual) {
         if (!current(a)) return Optional.empty();
         var end = a.area().end();
         var tenant = end.tenantId();
-        Map<Scope, Long> accounts = new LinkedHashMap<>();
-        for (var scope : data.accounts().keySet()) {
-            long attempt = jdbc.sql("""
-                INSERT INTO decommission_check_history(tenant_id,check_type,target_key,status,end_applied_no,legacy_org_id,migration_id,list_version)
-                VALUES (?,'ACCOUNT_PROOF','ACCOUNT','PENDING',?,?,?,nullif(?::bigint,0)) RETURNING check_id
-                """)
-                    .params(
-                            tenant,
-                            end.endAppliedNo(),
-                            scope.org(),
-                            scope.migration(),
-                            Objects.requireNonNull(data.accounts().get(scope)).latestVersion())
-                    .query(Long.class)
-                    .single();
-            accounts.put(scope, attempt);
-        }
         Map<Target, Long> readbacks = new LinkedHashMap<>();
         data.lists().forEach((target, list) -> {
             String key = readbackKey(end, target);
@@ -143,7 +144,75 @@ class CleanupEvidenceHistory {
                 readbacks.put(target, id);
             }
         });
-        return Optional.of(new Batch(accounts, readbacks));
+        boolean unchanged = !force && readbacks.isEmpty() && manual != null && sameHandover(a, data, manual);
+        return Optional.of(new Batch(unchanged ? Map.of() : accounts(end, data), readbacks, unchanged));
+    }
+
+    Map<Scope, Long> accounts(End end, MigrationEvidence data) {
+        Map<Scope, Long> accounts = new LinkedHashMap<>();
+        data.accounts()
+                .forEach((scope, account) -> accounts.put(
+                        scope,
+                        jdbc.sql("""
+                INSERT INTO decommission_check_history(tenant_id,check_type,target_key,status,end_applied_no,legacy_org_id,migration_id,list_version)
+                VALUES (?,'ACCOUNT_PROOF','ACCOUNT','PENDING',?,?,?,nullif(?::bigint,0)) RETURNING check_id
+                """)
+                                .params(
+                                        end.tenantId(),
+                                        end.endAppliedNo(),
+                                        scope.org(),
+                                        scope.migration(),
+                                        account.latestVersion())
+                                .query(Long.class)
+                                .single()));
+        return accounts;
+    }
+
+    private boolean sameHandover(Attempt a, MigrationEvidence data, String manual) {
+        var end = a.area().end();
+        boolean matches = jdbc.sql("""
+            SELECT count(*) FILTER (WHERE status='PASS' AND checked_at>=?
+              AND evidence_ref=CASE target_key WHEN 'ALL' THEN ? WHEN 'SCOPES' THEN ? END)=2
+            FROM (SELECT DISTINCT ON (target_key) * FROM decommission_check_history
+              WHERE tenant_id=? AND check_type='HANDOVER' ORDER BY target_key,check_id DESC) h
+            """)
+                .params(Timestamp.from(a.area().cleaned()), manual, scopes(a, data), end.tenantId())
+                .query(Boolean.class)
+                .single();
+        if (!matches) return false;
+        return data.accounts().entrySet().stream().allMatch(entry -> {
+            var scope = entry.getKey();
+            return jdbc.sql("""
+                SELECT status='PASS' AND checked_at>=? AND evidence_ref IS NOT DISTINCT FROM ?
+                FROM decommission_check_history WHERE tenant_id=? AND check_type='ACCOUNT_PROOF'
+                  AND end_applied_no=? AND legacy_org_id=? AND migration_id=? ORDER BY check_id DESC LIMIT 1
+                """)
+                    .params(
+                            Timestamp.from(a.area().cleaned()),
+                            fingerprint(end, entry.getValue()),
+                            end.tenantId(),
+                            end.endAppliedNo(),
+                            scope.org(),
+                            scope.migration())
+                    .query(Boolean.class)
+                    .optional()
+                    .orElse(false);
+        });
+    }
+
+    // 격리 시험 전용. items는 요청 번호순으로 정렬했고 jsonb로 객체 필드 순서 차이를 없앤다.
+    private String fingerprint(End end, Account account) {
+        return jdbc.sql("""
+            SELECT 'API-ITG-10/API-ACC-77:sha256:' ||
+                encode(sha256(convert_to(jsonb_build_array(?,?,?::jsonb,?::jsonb)::text,'UTF8')),'hex')
+            """)
+                .params(
+                        end.tenantId(),
+                        end.endAppliedNo(),
+                        account.regional().toString(),
+                        account.central().toString())
+                .query(String.class)
+                .single();
     }
 
     private String readbackKey(End end, Target target) {
@@ -155,10 +224,10 @@ class CleanupEvidenceHistory {
     }
 
     // 전량 재조회에서 더 높은 판을 확인한 경우도 다음 시도의 하한에 포함한다.
-    void changed(Attempt a, Batch batch, MigrationEvidence before, MigrationEvidence after) {
+    void changed(Attempt a, Map<Scope, Long> accounts, MigrationEvidence before, MigrationEvidence after) {
         var end = a.area().end();
         after.accounts().forEach((scope, account) -> {
-            var id = batch.accounts().get(scope);
+            var id = accounts.get(scope);
             if (id != null && account.latestVersion() > 0)
                 jdbc.sql("""
                     UPDATE decommission_check_history SET list_version=greatest(list_version,?)
@@ -268,7 +337,7 @@ class CleanupEvidenceHistory {
                             taken,
                             version,
                             total,
-                            "API-ITG-10/API-ACC-77:" + id,
+                            fingerprint(end, account),
                             end.tenantId(),
                             id)
                     .update();
@@ -277,8 +346,8 @@ class CleanupEvidenceHistory {
         }
     }
 
-    String scopes(Attempt a, Batch batch) {
-        var scopes = batch.accounts().keySet().stream()
+    String scopes(Attempt a, MigrationEvidence data) {
+        var scopes = data.accounts().keySet().stream()
                 .map(s -> List.of(s.org(), s.migration()))
                 .toList();
         return jdbc.sql("""
