@@ -962,6 +962,140 @@ class RunCenterJudgmentIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isEqualTo(3);
+
+        // 유지된 노선의 eta_at이 판단 시각(now)이 아니라 이동·상하차 누적 시각으로 엄격히 증가하는지 검증
+        List<OffsetDateTime> etas = jdbc.sql("""
+                select eta_at
+                  from visit
+                 where driver_id = ?
+                   and status = 'PLANNED'
+                   and place_type = 'STATION'
+                 order by visit_seq
+                """)
+                .param(DRIVER_1)
+                .query((rs, i) -> rs.getObject("eta_at", OffsetDateTime.class))
+                .list();
+        assertThat(etas).hasSize(3);
+        assertThat(etas.get(0)).isAfter(now);
+        assertThat(etas.get(1)).isAfter(etas.get(0));
+        assertThat(etas.get(2)).isAfter(etas.get(1));
+    }
+
+    @Test
+    @DisplayName("F-FOP-09 PARTIAL 취소·적재 불가 분리: 빈 트럭의 선행 수거(S1)가 필요량 0이 되면 S1은 즉시 취소되고 실을 수 없는 후행 배치(S2)만 미배정된다")
+    void partialCancelsUnneededCollectAndUnassignsInfeasibleDeployOnEmptyTruck() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        insertDepartureTime(LocalTime.of(9, 0));
+        insertValidPlanAndTargets("plan-cancel-dep", 10L, now);
+
+        jdbc.sql("update driver set normal_load = 0, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        // S1: 수거 필요량 0(목표 NONE), S2: 배치 5대 필요(목표 7, 재고 2)
+        jdbc.sql("update truck_target set direction = 'NONE', target_stock = null where station_id = ?")
+                .param(S1)
+                .update();
+        jdbc.sql("update truck_target set direction = 'DEPLOY', target_stock = 7 where station_id = ?")
+                .param(S2)
+                .update();
+        jdbc.sql("""
+                insert into station_status(station_id, available_count, stock_as_of)
+                values (:s1, 8, :now), (:s2, 2, :now)
+                """)
+                .param("s1", S1)
+                .param("s2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('vc-1', :d1, :s1, :c, 'STATION', :st1, 1, 'PLANNED', 'AUTO', false, :now, 0),
+                       ('vc-2', :d1, :s1, :c, 'STATION', :st2, 2, 'PLANNED', 'AUTO', false, :now, 0)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("st2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tc-1', :c, :st1, 'NORMAL_COLLECT', 'vc-1', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0),
+                       ('tc-2', :c, :st2, 'NORMAL_DEPLOY', 'vc-2', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """).param("c", CENTER_A).param("st1", S1).param("st2", S2).update();
+
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(10)));
+        assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        // S1 수거 방문·작업은 CANCELED
+        assertThat(jdbc.sql("select status from visit where visit_id = 'vc-1'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
+        assertThat(jdbc.sql("select status from visit_task where task_id = 'tc-1'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
+        // S2 배치 5대는 미배정으로 전환됨
+        assertThat(jdbc.sql(
+                                "select assigned_qty from visit_task where station_id = ? and visit_id is null and status = 'OPEN'")
+                        .param(S2)
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("F-FOP-09 제외 기사 잠금 수량 반영: WORKING 기사가 사전 필터에서 제외되어도 새 필요량(S2 수거 5대)이 빈 기사에게 정상 배정된다")
+    void excludedWorkingDriverDoesNotBlockNewDemandAssignmentToIdleDriver() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        insertDepartureTime(LocalTime.of(9, 0));
+        insertValidPlanAndTargets("plan-excl-new", 10L, now);
+
+        String driver2 = "drv-j-002";
+        String session2 = "sess-j-002";
+        insertDriver(driver2, session2, 0, 0, now);
+
+        // DRIVER_1: 정상 4대 적재 + S1 배치 5대 WORKING -> 사전 필터 제외
+        // S2: 새 수거 5대 필요(재고 15, 목표 10) -> 빈 트럭 DRIVER_2에게 배정되어야 함
+        jdbc.sql("update driver set normal_load = 4, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        jdbc.sql("""
+                insert into station_status(station_id, available_count, stock_as_of)
+                values (:s1, 1, :now), (:s2, 15, :now)
+                """)
+                .param("s1", S1)
+                .param("s2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version, started_at)
+                values ('vew-1', :d1, :s1, :c, 'STATION', :st1, 1, 'WORKING', 'AUTO', true, :now, 0, :now)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tew-1', :c, :st1, 'NORMAL_DEPLOY', 'vew-1', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """).param("c", CENTER_A).param("st1", S1).update();
+
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(10)));
+        assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        assertThat(result.unassignedQty()).isZero();
+        assertThat(jdbc.sql("""
+                select vt.assigned_qty
+                  from visit_task vt
+                  join visit v on v.visit_id = vt.visit_id
+                 where v.driver_id = ?
+                   and vt.station_id = ?
+                   and vt.work_type = 'NORMAL_COLLECT'
+                   and vt.status = 'OPEN'
+                """).params(driver2, S2).query(Integer.class).single())
+                .isEqualTo(5);
     }
 
     @Test
