@@ -21,14 +21,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * F-RNT-20 단말 상태 감시(비콘 이상 의심). 비콘 때문에 반납하지 못한 잠금이 한 대여소에 몰리면 station에 점검을 요청하고 예외 목록에 올린다.
  *
- * <p>대여소마다 트랜잭션을 나눠 한 곳이 실패해도 나머지는 요청한다. 같은 잠금을 다음 회차에 다시 세어도 대여소와 날짜마다 한 번만 보낸다.
+ * <p>대여소마다 트랜잭션을 나눠 한 곳이 실패해도 나머지는 요청한다. 실패한 곳은 다음 회차가 다시 찾고, 보낸 곳은 다시 찾아도 날짜마다 한 번만 보낸다.
  */
 @Service
 @RequiredArgsConstructor
 public class RequestBeaconChecks {
 
-    /** 잠금을 세는 기간(기능명세서 0.5) */
-    private static final Duration COUNTED_FOR = Duration.ofHours(1);
+    /** 잠금을 읽는 기간. 1시간 안에 모인 잠금을 기준을 채운 뒤 1시간 동안 다시 찾을 수 있다(D-RNT-250). */
+    private static final Duration READ_FOR = Duration.ofHours(2);
 
     private final LockJudgementRepository judgements;
     private final StationCopyRepository stations;
@@ -40,7 +40,7 @@ public class RequestBeaconChecks {
 
     public void execute() {
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
-        List<BeaconDenial> denials = judgements.findBeaconDenials(now.minus(COUNTED_FOR), now);
+        List<BeaconDenial> denials = judgements.findBeaconDenials(now.minus(READ_FOR), now);
         StepFailures failures = new StepFailures();
         BeaconSuspicion.findByStation(denials, stations.findOperating())
                 .forEach((stationId, suspicions) -> failures.run(

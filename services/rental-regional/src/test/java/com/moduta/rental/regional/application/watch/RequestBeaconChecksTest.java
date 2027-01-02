@@ -133,15 +133,27 @@ class RequestBeaconChecksTest {
     }
 
     @Test
-    @DisplayName("F-RNT-20 5단계 판정한 지 1시간이 넘은 잠금은 세지 않는다")
-    void ignoresOldLocks() {
+    @DisplayName("F-RNT-20 5단계, D-RNT-250 1시간 안에 기준 건수가 모이지 않은 잠금은 세지 않는다")
+    void ignoresSpreadLocks() {
         deny(1, NO_BEACON, AT_S1, START);
         deny(2, NO_BEACON, AT_S1, START.plusMinutes(30));
-        deny(3, NO_BEACON, AT_S1, START.plusMinutes(59));
-
-        runAt(START.plusHours(1).plusSeconds(1));
+        deny(3, NO_BEACON, AT_S1, START.plusHours(1));
+        runAt(START.plusMinutes(70));
         assertNothingFound();
-        runAt(START.plusHours(1));
+
+        deny(4, NO_BEACON, AT_S1, START.plusMinutes(90).minusSeconds(1));
+        runAt(START.plusMinutes(90));
+        assertThat(sent()).containsExactly("001-S1:2026-12-24:NO_BEACON:3");
+    }
+
+    @Test
+    @DisplayName("F-RNT-20 5단계, D-RNT-250 판정한 지 2시간이 넘은 잠금은 보지 않는다")
+    void ignoresOldLocks() {
+        denyThree(AT_S1, START);
+
+        runAt(START.plusHours(2).plusSeconds(1));
+        assertNothingFound();
+        runAt(START.plusHours(2));
         assertThat(sent()).hasSize(1);
     }
 
@@ -300,6 +312,84 @@ class RequestBeaconChecksTest {
         assertThat(fixture.count("anomaly")).isEqualTo(2);
     }
 
+    @Test
+    @DisplayName("F-RNT-20 5단계, D-RNT-250 두 회차에 나뉘어 어느 쪽에서도 최근 1시간에 다 들지 않는 잠금도 1시간 안에 모였으면 찾는다")
+    void findsLocksSplitBetweenRuns() {
+        deny(1, NO_BEACON, AT_S1, START.plusMinutes(1));
+        deny(2, NO_BEACON, AT_S1, START.plusMinutes(30));
+        runAt(START.plusHours(1));
+        assertNothingFound();
+
+        deny(3, NO_BEACON, AT_S1, START.plusHours(1).plusSeconds(30));
+        runAt(START.plusHours(1).plusMinutes(10));
+
+        assertThat(sent()).containsExactly("001-S1:2026-12-24:NO_BEACON:3");
+    }
+
+    @Test
+    @DisplayName("F-RNT-20 5단계, D-RNT-250 실패한 회차의 건은 그사이 1시간이 지나도 다음 회차에 같은 근거로 보낸다")
+    void retriesAfterHourPassed() {
+        String first = deny(1, NO_BEACON, AT_S1, START.plusMinutes(1));
+        String second = deny(2, NO_BEACON, AT_S1, START.plusMinutes(30));
+        String third = deny(3, NO_BEACON, AT_S1, START.plusMinutes(59));
+        failOnceAt(START.plusHours(1));
+        assertNothingFound();
+
+        runAt(START.plusHours(1).plusMinutes(10));
+
+        assertThat(sent()).containsExactly("001-S1:2026-12-24:NO_BEACON:3");
+        assertThat(events().getFirst().payload().get("evidence"))
+                .isEqualTo(json("[\"%s\",\"%s\",\"%s\"]".formatted(first, second, third)));
+        assertThat(fixture.count("anomaly")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-RNT-20 5단계, D-RNT-250 자정 회차가 실패하고 새 잠금이 더해져도 전날 건은 전날 날짜로 보낸다")
+    void keepsDateOfFailedRun() {
+        OffsetDateTime midnight = OffsetDateTime.parse("2026-12-25T00:00:00+09:00");
+        deny(1, NO_BEACON, AT_S1, midnight.minusMinutes(40));
+        deny(2, NO_BEACON, AT_S1, midnight.minusMinutes(20));
+        deny(3, NO_BEACON, AT_S1, midnight.minusMinutes(1));
+        failOnceAt(midnight);
+        assertNothingFound();
+
+        deny(4, NO_BEACON, AT_S1, midnight.plusMinutes(5));
+        runAt(midnight.plusMinutes(10));
+
+        assertThat(sent()).containsExactly("001-S1:2026-12-24:NO_BEACON:3", "001-S1:2026-12-25:NO_BEACON:4");
+    }
+
+    @Test
+    @DisplayName("F-RNT-20 5단계, D-RNT-250 전날 보낸 잠금을 새 잠금 하나와 합쳐 다음 날 건으로 보내지 않는다")
+    void ignoresSentLocksOnNextDay() {
+        OffsetDateTime midnight = OffsetDateTime.parse("2026-12-25T00:00:00+09:00");
+        denyThree(AT_S1, midnight.minusMinutes(70));
+        runAt(midnight.minusMinutes(60));
+        deny(4, NO_BEACON, AT_S1, midnight.plusMinutes(5));
+
+        runAt(midnight.plusMinutes(10));
+
+        assertThat(sent()).containsExactly("001-S1:2026-12-24:NO_BEACON:3");
+        assertThat(fixture.count("anomaly")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-RNT-20 5단계, D-RNT-250 앞선 잠금이 1시간 밖으로 나가도 처음 기준을 채운 때로 먼저 충족된 종류를 가린다")
+    void keepsFirstMetKind() {
+        // 비콘 없음은 40분에, 비콘 확인 불가는 50분에 기준을 채웠다. 65분의 잠금까지 1시간에는 20분부터만 든다
+        deny(1, NO_BEACON, AT_S1, START);
+        deny(2, NO_BEACON, AT_S1, START.plusMinutes(20));
+        deny(3, NO_BEACON, AT_S1, START.plusMinutes(40));
+        deny(4, BEACON_UNKNOWN, AT_S1, START.plusMinutes(45));
+        deny(5, BEACON_UNKNOWN, AT_S1, START.plusMinutes(50));
+        deny(6, NO_BEACON, AT_S1, START.plusMinutes(65));
+
+        runAt(START.plusMinutes(70));
+
+        assertThat(sent()).containsExactly("001-S1:2026-12-24:NO_BEACON:3");
+        assertThat(fixture.count("anomaly")).isEqualTo(2);
+    }
+
     @RepeatedTest(10)
     @DisplayName("F-RNT-20 5단계, D-RNT-140 두 pod가 함께 돌아도 점검 필요는 대여소마다 한 번, 이상 건은 종류마다 한 건이다")
     void requestsOnceTogether() {
@@ -318,6 +408,13 @@ class RequestBeaconChecksTest {
         assertThat(sent()).containsExactlyInAnyOrder("001-S1:2026-12-24:NO_BEACON:3", "001-S2:2026-12-24:NO_BEACON:3");
         assertThat(fixture.count("beacon_check_notice")).isEqualTo(2);
         assertThat(fixture.count("anomaly")).isEqualTo(3);
+    }
+
+    /** 이 회차에는 S1의 이상 건 저장이 실패한다. */
+    private void failOnceAt(OffsetDateTime now) {
+        doThrow(new IllegalStateException("이상 건 저장 실패")).when(anomalies).insertIfAbsent(argThat(isAt(S1)));
+        assertThatThrownBy(() -> runAt(now)).hasMessage("이상 건 저장 실패");
+        doCallRealMethod().when(anomalies).insertIfAbsent(argThat(isAt(S1)));
     }
 
     private static ArgumentMatcher<Anomaly> isAt(String stationId) {

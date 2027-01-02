@@ -755,7 +755,7 @@ erDiagram
 | CHECK | `ck_judge_gps` | `gps_usable_count >= 0 AND (center_latitude IS NULL) = (center_longitude IS NULL) AND (distance_m IS NULL OR (center_latitude IS NOT NULL AND station_id IS NOT NULL AND distance_m >= 0))` | 거리는 가운데 위치와 대여소가 있을 때만 | D-RNT-09·51 |
 | CHECK | `ck_judge_returned` | `result <> 'RETURNED' OR (station_id IS NOT NULL AND rental_id IS NOT NULL)` | 반납에는 대여와 대여소가 있음 | F-RNT-03 |
 | INDEX | `ix_judge_rental` | `(rental_id, locked_at)` | 대여의 반납 판정 근거와 신고 처리 화면 | F-RNT-07·12 |
-| INDEX | `ix_judge_beacon` | `(judged_at) WHERE deny_reason IN ('NO_BEACON','BEACON_UNKNOWN')` | 비콘 이상 의심(최근 1시간)과 단말 비콘 인식 이상(하루)을 셀 잠금 찾기. 이 잠금에는 `station_id`가 없어 가운데 위치로 대여소를 정함 | D-RNT-16·61·249 |
+| INDEX | `ix_judge_beacon` | `(judged_at) WHERE deny_reason IN ('NO_BEACON','BEACON_UNKNOWN')` | 비콘 이상 의심(최근 2시간)과 단말 비콘 인식 이상(하루)을 셀 잠금 찾기. 이 잠금에는 `station_id`가 없어 가운데 위치로 대여소를 정함 | D-RNT-16·61·249 |
 
 사건 기록은 90일(예외는 6장) 뒤 지우지만 판정은 대여와 함께 남기므로 `device_event`에 FK를 걸지 않습니다.
 
