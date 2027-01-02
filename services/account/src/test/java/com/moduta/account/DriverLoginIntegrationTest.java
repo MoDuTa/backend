@@ -16,6 +16,8 @@ import com.moduta.account.domain.AccountError;
 import com.moduta.account.domain.SessionState;
 import com.moduta.account.domain.SessionStore;
 import com.nimbusds.jwt.SignedJWT;
+import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -474,19 +476,23 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
     @ParameterizedTest(name = "임시 비밀번호 만료={0}")
     @ValueSource(booleans = {true, false})
     @DisplayName("F-ACC-07 E3·E5 준비 거절 뒤 임시 비밀번호가 만료되거나 자격이 바뀌면 다시 준비하지 않는다")
-    void rejectInvalidFirstChange(boolean expired) throws Exception {
+    void rejectInvalidFirstChange(boolean expired, @Autowired Clock clock) throws Exception {
         temporaryPassword();
         var limited = actor(data(login(LOGIN, password)));
         var original = passwordHash();
         clearInvocations(replica);
         doAnswer(invocation -> {
                     recoverMarker(limited, invocation.getArgument(1, Long.class));
-                    jdbc.sql(
-                                    expired
-                                            ? "UPDATE account SET temporary_expires_at=now() WHERE account_id=?"
-                                            : "UPDATE account SET credential_version=credential_version+1 WHERE account_id=?")
-                            .param(driver)
-                            .update();
+                    if (expired) {
+                        // DB와 JVM의 시각 차이에 관계없이 재조회 시 이미 만료되도록 한다.
+                        jdbc.sql("UPDATE account SET temporary_expires_at=? WHERE account_id=?")
+                                .params(Timestamp.from(clock.instant().minusSeconds(60)), driver)
+                                .update();
+                    } else {
+                        jdbc.sql("UPDATE account SET credential_version=credential_version+1 WHERE account_id=?")
+                                .param(driver)
+                                .update();
+                    }
                     return invocation.callRealMethod();
                 })
                 .when(replica)
