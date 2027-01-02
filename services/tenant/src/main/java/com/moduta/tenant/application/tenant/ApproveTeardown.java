@@ -30,17 +30,34 @@ public class ApproveTeardown {
     private final JdbcClient jdbc;
     private final DatabaseTime clock;
 
+    record Attempt(Optional<String> jobId, boolean existingJob) {
+        static final Attempt HELD = new Attempt(Optional.empty(), false);
+
+        static Attempt ineligible(@Nullable String requested) {
+            return requested == null ? new Attempt(Optional.empty(), true) : HELD;
+        }
+
+        String result() {
+            if (jobId.isPresent()) return "APPROVED";
+            return existingJob ? "EXISTING_JOB" : "HELD";
+        }
+    }
+
     public Optional<String> execute(GatewayEvidence.Observation observed, @Nullable String reapproveJobId) {
+        return attempt(observed, reapproveJobId).jobId();
+    }
+
+    Attempt attempt(GatewayEvidence.Observation observed, @Nullable String reapproveJobId) {
         var key = observed.key();
         // #375 실행 전 취소·독립 미배포·대체 증빙 합의 전에는 WAITING도 그대로 보류한다.
-        if (key.verifyRound() == null || !eligible(checks.job(key.tenantId(), false), reapproveJobId))
-            return Optional.empty();
+        if (key.verifyRound() == null) return Attempt.HELD;
+        if (!eligible(checks.job(key.tenantId(), false), reapproveJobId)) return Attempt.ineligible(reapproveJobId);
         if (reapproveJobId != null
-                && !Boolean.TRUE.equals(transactions.execute(s -> checks.recordObservation(observed, true))))
-            return Optional.empty();
+                && transactions.execute(s -> checks.recordObservation(observed, true))
+                        != TeardownChecks.ObservationStatus.MATCHED) return Attempt.HELD;
         var checked = rental.execute(key.tenantId(), key.endAppliedNo())
                 .flatMap(c -> refresh.execute(c, RefreshRentalHandover.Purpose.BEFORE_APPROVAL));
-        if (checked.isEmpty() || !checked.get().usableAt(clock.now())) return Optional.empty();
+        if (checked.isEmpty() || !checked.get().usableAt(clock.now())) return Attempt.HELD;
         return transactions.execute(s -> approve(observed, reapproveJobId, checked.get()));
     }
 
@@ -50,15 +67,14 @@ public class ApproveTeardown {
                 : requested.equals(job.id()) && job.waiting() && job.linked() && job.approved() != null;
     }
 
-    private Optional<String> approve(
+    private Attempt approve(
             GatewayEvidence.Observation observed, @Nullable String requested, RentalHandoverCheck refreshed) {
         var key = observed.key();
         String id = key.tenantId();
         var area = transitions.find(id, true).orElse(null);
-        if (area == null || !"ENDED".equals(area.status()) || area.applied() != key.endAppliedNo())
-            return Optional.empty();
+        if (area == null || !"ENDED".equals(area.status()) || area.applied() != key.endAppliedNo()) return Attempt.HELD;
         var job = checks.job(id, true);
-        if (!eligible(job, requested)) return Optional.empty();
+        if (!eligible(job, requested)) return Attempt.ineligible(requested);
         var state = checks.current(id, area.applied(), job, true);
         var latest = state.latest();
         var now = clock.now();
@@ -71,7 +87,7 @@ public class ApproveTeardown {
                 || !state.prerequisites()
                 || latest.completion() == null
                 || refreshed.rentalCheckedAt() == null
-                || latest.completion().verifiedAt().isAfter(refreshed.rentalCheckedAt())) return Optional.empty();
+                || latest.completion().verifiedAt().isAfter(refreshed.rentalCheckedAt())) return Attempt.HELD;
 
         String jobId = requested == null ? numbers.next() : requested;
         var timestamp = Timestamp.from(now);
@@ -106,6 +122,6 @@ public class ApproveTeardown {
                             new TenantEvents.Deployment(id, jobId, "TEARDOWN"))
                     .withTenant(new TenantId(id))
                     .withOccurredAt(now));
-        return Optional.of(jobId);
+        return new Attempt(Optional.of(jobId), false);
     }
 }

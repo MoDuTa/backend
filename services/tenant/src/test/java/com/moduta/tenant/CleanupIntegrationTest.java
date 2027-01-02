@@ -919,6 +919,28 @@ class CleanupIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-TNT-12 전환 전 보존 조회의 일시 실패는 전환 전 재수집이 통과하면 최초 승인을 막지 않는다")
+    void preservationRecoversBeforeSwitch() {
+        cleaned();
+        fixture.change = s -> {
+            if (s.equals("preserve-1")) throw new IllegalStateException();
+            return s;
+        };
+        evidence.execute(null);
+        assertThat(count(HISTORY + " WHERE check_type='PRESERVE' AND status='FAIL'"))
+                .isOne();
+        fixture.change = s -> s;
+        when(clock.now()).thenReturn(VERIFIED.plusSeconds(60));
+        evidence.execute("001");
+        assertThat(count(HISTORY
+                        + " WHERE check_type='PRESERVE' AND status='PASS' AND checked_at='2025-12-20 05:01+09'"))
+                .isOne();
+        prepareSwitch();
+        assertThat(observe()).isTrue();
+        assertThat(count("infrastructure_job WHERE job_type='TEARDOWN'")).isOne();
+    }
+
+    @Test
     @DisplayName("F-TNT-12 보존만 실패한 뒤 전환을 확인하면 정기·지정 실행 모두 보류하고 원복 확인 뒤 재수집한다")
     void preservationFailureBeforeSwitchDetection() {
         cleaned();
