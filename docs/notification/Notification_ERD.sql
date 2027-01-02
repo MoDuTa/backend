@@ -649,6 +649,9 @@ ALTER TABLE read_receipt ADD CONSTRAINT fk_read_receipt_inbox_item FOREIGN KEY (
 ALTER TABLE delivery ADD CONSTRAINT fk_delivery_send_request FOREIGN KEY (request_id) REFERENCES send_request (request_id) ON DELETE RESTRICT;
 ALTER TABLE delivery_attempt ADD CONSTRAINT fk_delivery_attempt_delivery FOREIGN KEY (delivery_id) REFERENCES delivery (delivery_id) ON DELETE RESTRICT;
 
+-- F-NTF-01 알림 수신 설정 · D-NTF-03 · API-NTF-01~03
+CREATE INDEX ix_app_preference_device ON app_preference (device_id);
+COMMENT ON INDEX ix_app_preference_device IS 'device_cursor가 없을 때 계정 전환을 포함해 기기별 최대 revision 조회';
 CREATE INDEX ix_push_registration_session ON push_registration (account_id,session_id);
 CREATE INDEX ix_push_registration_expires ON push_registration (absolute_expires_at);
 COMMENT ON INDEX ix_push_registration_session IS 'D 42 · 색인 제안 · 세션 종료·탈퇴 정리';

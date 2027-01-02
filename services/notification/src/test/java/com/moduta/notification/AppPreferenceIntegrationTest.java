@@ -288,6 +288,32 @@ class AppPreferenceIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-NTF-01~03 F-NTF-01 E2 첫 등록 전 계정을 바꿔도 기기 전체의 최신 순서로 지연 요청을 거절한다")
+    void switchAccountBeforeRegistration() throws Exception {
+        save(citizen(), "a", 7, "ON", "GRANTED")
+                .andExpect(jsonPath("$.data.isApplied").value(true));
+        view(driver(), "a")
+                .andExpect(jsonPath("$.data.revision").value(7))
+                .andExpect(jsonPath("$.data.choice").value("UNSET"))
+                .andExpect(jsonPath("$.data.osPermission").value("UNKNOWN"));
+        save(driver(), "a", 8, "OFF", "DENIED")
+                .andExpect(jsonPath("$.data.isApplied").value(true));
+        assertThat(jdbc.sql("SELECT count(*) FROM device_cursor WHERE device_id='a'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+
+        register(citizen(), "a", 8, "late", "GRANTED")
+                .andExpect(jsonPath("$.data.isApplied").value(false))
+                .andExpect(jsonPath("$.data.revision").value(8))
+                .andExpect(jsonPath("$.data.choice").value("ON"))
+                .andExpect(jsonPath("$.data.osPermission").value("GRANTED"));
+        assertThat(registrations()).isZero();
+        register(citizen(), "a", 9, "current", "GRANTED")
+                .andExpect(jsonPath("$.data.isRegistered").value(true));
+    }
+
+    @Test
     @DisplayName("F-NTF-01 A3·E2 계정 전환 전의 등록과 늦은 저장은 새 계정의 등록을 바꾸지 않는다")
     void switchAccount() throws Exception {
         enable("a");
@@ -364,6 +390,23 @@ class AppPreferenceIntegrationTest {
                 .andExpect(jsonPath("$.data.revision").value(4))
                 .andExpect(jsonPath("$.data.choice").value("OFF"));
         assertThat(registrations()).isZero();
+    }
+
+    @Test
+    @DisplayName("API-NTF-03 F-NTF-01 E2 두 계정이 같은 기기에 동시에 처음 등록해도 높은 순서의 등록만 남는다")
+    void concurrentFirstRegistration() throws Exception {
+        save(citizen(), "a", 1, "ON", "GRANTED")
+                .andExpect(jsonPath("$.data.isApplied").value(true));
+        save(driver(), "a", 2, "ON", "GRANTED")
+                .andExpect(jsonPath("$.data.isApplied").value(true));
+        race(
+                () -> register(citizen(), "a", 3, "older", "GRANTED"),
+                () -> register(driver(), "a", 4, "newer", "GRANTED"));
+        view(citizen(), "a").andExpect(jsonPath("$.data.isRegistered").value(false));
+        view(driver(), "a")
+                .andExpect(jsonPath("$.data.revision").value(4))
+                .andExpect(jsonPath("$.data.isRegistered").value(true));
+        assertThat(registrations()).isOne();
     }
 
     @Test

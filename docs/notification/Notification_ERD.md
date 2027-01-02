@@ -193,6 +193,7 @@ D-NTF-03 · D-NTF-04 · D-NTF-08
 | CHECK | `ck_app_preference_choice` | `CHECK (choice IN ('UNSET', 'ON', 'OFF'))` | 허용된 코드만 사용 | D 03 · 구현 제안 |
 | CHECK | `ck_app_preference_os_permission` | `CHECK (os_permission IN ('UNKNOWN', 'GRANTED', 'DENIED'))` | 허용된 코드만 사용 | D 03 · 구현 제안 |
 | CHECK | `ck_app_preference_revision_range` | `CHECK (revision BETWEEN 0 AND 9007199254740991)` | 음수 차단 및 JSON 안전 범위 | 공통 규격 1·7.1 |
+| INDEX | `ix_app_preference_device` | `(device_id)` | device_cursor가 없을 때 계정 전환을 포함해 기기별 최대 revision 조회 | D-NTF-03 · API-NTF-01~03 |
 
 | 컬럼 | 저장 코드 | 한글 의미 | 근거 |
 |---|---|---|---|
