@@ -618,35 +618,37 @@ COMMENT ON COLUMN teardown_approval.job_id IS '동일 종료 건의 철거 작�
 COMMENT ON COLUMN teardown_approval.gateway_check_id IS '승인한 검증 증빙';
 COMMENT ON COLUMN teardown_approval.approved_at IS 'Tenant 승인 시각';
 
--- 중단 결과와 무효화는 한 번만 확정한다. 원본 이벤트의 식별자를 바꾸지 않는다.
+-- 배포 작업의 중단 요청과 최초 결과를 보존한다.
 CREATE FUNCTION guard_infra_record() RETURNS trigger LANGUAGE plpgsql
 SET search_path=central_tenant,pg_catalog AS $$
 BEGIN
-  IF TG_TABLE_NAME='deployment_cancel_request' THEN
     IF TG_OP='UPDATE' AND (OLD.result IS NOT NULL OR
         (NEW.request_event_id,NEW.job_id,NEW.requested_at) IS DISTINCT FROM
         (OLD.request_event_id,OLD.job_id,OLD.requested_at))
     THEN RAISE EXCEPTION 'immutable cancellation' USING ERRCODE='23514'; END IF;
     IF NOT EXISTS (SELECT FROM infrastructure_job WHERE job_id=NEW.job_id AND job_type='DEPLOY')
     THEN RAISE EXCEPTION 'expected deployment' USING ERRCODE='23514'; END IF;
-  ELSIF TG_TABLE_NAME='gateway_evidence' THEN
-    IF TG_OP='UPDATE' AND (OLD.invalidated_at IS NOT NULL OR NEW.invalidated_at IS NULL OR
-        (NEW.gateway_check_id,NEW.history_id,NEW.verification_type,NEW.verify_round,
-         NEW.observation_id,NEW.deployment_evidence_id,NEW.evidence_id,NEW.gateway_results,NEW.verified_at)
-        IS DISTINCT FROM
-        (OLD.gateway_check_id,OLD.history_id,OLD.verification_type,OLD.verify_round,
-         OLD.observation_id,OLD.deployment_evidence_id,OLD.evidence_id,OLD.gateway_results,OLD.verified_at))
-    THEN RAISE EXCEPTION 'immutable evidence' USING ERRCODE='23514'; END IF;
-    IF NOT EXISTS (SELECT FROM status_history WHERE history_id=NEW.history_id AND operation_status='ENDED')
-    THEN RAISE EXCEPTION 'expected termination' USING ERRCODE='23514'; END IF;
-  END IF;
-  RETURN NEW;
+    RETURN NEW;
 END;
 $$;
 CREATE TRIGGER trg_guard_cancel BEFORE INSERT OR UPDATE ON deployment_cancel_request
   FOR EACH ROW EXECUTE FUNCTION guard_infra_record();
+
+-- 실제 종료 이력에 연결된 증빙은 최초 무효화 사유와 시각만 갱신한다.
+CREATE FUNCTION guard_gateway_evidence() RETURNS trigger LANGUAGE plpgsql
+SET search_path=central_tenant,pg_catalog AS $$
+BEGIN
+  IF TG_OP='UPDATE' AND (OLD.invalidated_at IS NOT NULL OR NEW.invalidated_at IS NULL OR
+    (to_jsonb(NEW) - 'invalidated_at' - 'invalidation_reason')
+    IS DISTINCT FROM (to_jsonb(OLD) - 'invalidated_at' - 'invalidation_reason'))
+  THEN RAISE EXCEPTION 'immutable evidence' USING ERRCODE='23514'; END IF;
+  IF NOT EXISTS (SELECT FROM status_history WHERE history_id=NEW.history_id AND operation_status='ENDED')
+  THEN RAISE EXCEPTION 'expected termination' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END;
+$$;
 CREATE TRIGGER trg_guard_evidence BEFORE INSERT OR UPDATE ON gateway_evidence
-  FOR EACH ROW EXECUTE FUNCTION guard_infra_record();
+  FOR EACH ROW EXECUTE FUNCTION guard_gateway_evidence();
 
 CREATE TABLE pending_preparation (
   tenant_id varchar(3) NOT NULL,

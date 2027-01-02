@@ -727,7 +727,7 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 지자체·종료 적용 번호로 `status_history`의 실제 종료 행을 찾는다. `uq_gateway_evidence`로 같은 종료 건과 증빙 번호를 한 번만 저장한다. 같은 차수에서 증빙을 교체해도 이전 번호의 이력을 유지한다.
 
 - `ck_gateway_scope`는 [EV-INF-04](Tenant_API명세서.md#gateway-evidence)의 검증 유형과 차수·독립 관측·미배포 참조를 검사한다. `NEVER_DEPLOYED`만 차수가 없고 완료 시 미배포 증빙이 필요하다. 나머지는 1 이상 9007199254740991 이하의 실제 차수다.
-- `ck_gateway_results`는 완료 시각과 함께 서로 다른 두 UID와 동일 설정 버전을 요구한다. `valid_gateway_result`는 Pod마다 9개 필드로 지역 410·전달 0건, 중앙 실제 처리, 타 지역 성공을 확인한다. 중앙 상태와 업무 코드는 `WITH_HISTORY` 200·null, `ZERO_HISTORY`·`WITHDRAWN_ONLY`·`EXPIRED_ONLY` 404·`RNT_RIDE_NOT_FOUND`, `NEVER_DEPLOYED` 409·`RNT_DETAIL_NOT_SWITCHED`만 허용한다. 수신 시 시각 형식·순서와 [유형별 근거](Tenant_API명세서.md#api-tnt-35)를 확인한다. 관측 번호만 있거나 승인 설정·대상 Pod·처리 기록을 독립적으로 확인할 수 없으면 승인하지 않는다.
+- `ck_gateway_results`는 완료 시각과 함께 서로 다른 두 UID와 동일 설정 버전을 요구한다. `valid_gateway_result`는 Pod마다 9개 필드로 지역 410·전달 0건, 중앙 실제 처리, 타 지역 성공을 확인한다. 중앙 상태와 업무 코드는 `WITH_HISTORY` 200·null, `ZERO_HISTORY`·`WITHDRAWN_ONLY`·`EXPIRED_ONLY` 404·`RNT_RIDE_NOT_FOUND`, `NEVER_DEPLOYED` 409·`RNT_DETAIL_NOT_SWITCHED`만 허용한다. 완료 수신 시에는 유형별 응답과 시각 형식·순서를 확인한다. 저장한 증빙을 철거 승인에 사용할 때 [유형별 근거](Tenant_API명세서.md#api-tnt-35)와 대조한다. 관측 번호만 있거나 승인 설정·대상 Pod·처리 기록을 독립적으로 확인할 수 없으면 승인하지 않는다.
 - `ck_gateway_invalidation`은 무효화 시각과 사유(`CONFIG_CHANGED`, `ROLLBACK`, `POD_REPLACED`, `HISTORY_ACCESS_CHANGED`)를 함께 요구한다. EV-INF-05가 먼저 오면 완료 시각·결과·두 참조는 비운다. 명시적 null 차수는 미배포 유형으로만 구분하고 실제 차수면 유형을 비운다. 이 행은 미배포 판정이나 승인 근거가 될 수 없다. `trg_guard_evidence`는 완료 내용 변경과 무효화 후 갱신을 막는다. 지연·중복 완료로 복원하지 않는다.
 
 ### 3.14 teardown_approval
@@ -743,7 +743,11 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 
 `uq_teardown_once`는 번호를 재사용하지 않는 지자체에 철거 작업 하나만 허용한다. `uq_teardown_approval_evidence`로 한 증빙의 중복 승인을 막는다. 지자체 행 잠금 후 같은 작업에 새 승인 행을 추가한다. `ix_teardown_approval_latest`로 가장 큰 승인 순번 한 건을 먼저 찾고, 그 뒤에 무효화 여부를 검사한다. 무효화 시 과거 승인으로 돌아가지 않는다. 현재 검증 유형·차수(미배포는 별도 증빙)와 설정, 업무별 선행 조건은 승인·재승인·실행 직전 조회마다 다시 확인한다.
 
-**연동 이력 보호** · `guard_infra_record`는 중단 요청의 대상 작업과 최초 결과, 종료 이력과 증빙의 무효화를 검사한다. `trg_guard_cancel`은 미회신 건만 갱신하고, `trg_guard_evidence`는 기존 검증 결과를 보존한 최초 무효화만 허용한다. `trg_guard_approval`은 별도 함수 `guard_teardown_approval`로 FINAL 이력의 작업·증빙을 대조하고 같은 지자체의 정리 완료·최신 종료 이력과 유효한 증빙이 연결된 대기 작업에만 이력을 추가한다. 승인 시 서비스가 지자체와 작업·증빙을 같은 순서로 잠그고 [API-TNT-34](Tenant_API명세서.md#api-tnt-34)의 나머지 조건을 검사한다. 승인과 실제 삭제 사이에 바뀐 상태는 삭제 직전에 다시 대조한다.
+**연동 이력 보호**
+
+- 배포 중단 요청의 `trg_guard_cancel`은 `guard_infra_record`로 대상이 배포 작업(`DEPLOY`)인지 확인한다. 요청 번호·작업 번호·요청 시각을 유지한 미회신 건만 갱신할 수 있다.
+- Gateway 증빙의 `trg_guard_evidence`는 `guard_gateway_evidence`로 연결된 `status_history`가 실제 종료(`ENDED`) 이력인지 확인한다. 갱신은 무효화 사유와 시각을 처음 기록할 때만 허용하며 완료 내용을 포함한 나머지 값은 그대로 둔다.
+- 철거 승인의 `trg_guard_approval`은 `guard_teardown_approval`로 FINAL 통과 이력의 작업·증빙을 대조하고 같은 지자체의 정리 완료·최신 종료 이력과 유효한 증빙이 연결된 대기 작업에만 이력을 추가한다. 승인 시 서비스가 지자체와 작업·증빙을 같은 순서로 잠그고 [API-TNT-34](Tenant_API명세서.md#api-tnt-34)의 나머지 조건을 검사한다. 승인과 실제 삭제 사이에 바뀐 상태는 삭제 직전에 다시 대조한다.
 
 **선행 조건 대조(안)** · HANDOVER·PRESERVE는 전체 확인(ALL)을 포함해 대상별 최신 시도가 모두 통과해야 한다. HANDOVER의 SCOPES는 두 제공자의 전체 범위를 대조한 참조로, `[종료 적용 번호, [[기관, 이관], …]]`을 기관·이관순으로 정렬한 PostgreSQL `jsonb::text`다. 계정 증빙과 집합이 같아야 하며 양쪽 모두 범위가 없을 때만 빈 배열을 쓴다. 각 범위의 READBACK 키는 같은 형식의 `["MIGRATION", 종료 적용 번호, 기관, 이관, 서비스, 업무]`다. BILLING·RENTAL·PAYMENT·MILEAGE의 MIGRATION과 MILEAGE의 ADJUSTMENT를 각각 확인한다. 누락은 0건으로 간주하지 않는다. 마감·인계·보존·계정·이관 증빙은 정리 완료 이후부터 인프라 최종 확인까지의 자료를 사용한다.
 
