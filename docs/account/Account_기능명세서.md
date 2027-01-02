@@ -542,7 +542,7 @@ PASS 도입 전에는 전화번호 하나에 계정 하나만 허용합니다. O
 | ID | [이벤트](#acc-event-notice) | 발생 시점 | 받는 서비스 → 하는 일 | 상대 확인 |
 |---|---|---|---|---|
 | EV-ACC-01 | 가입 동의 정리 요청 | 가입·이관 첫 동의 신청 최종 거절(F-ACC-30 포함), [가입 처리 중인 계정](#acc-pending-account) 정리(S1, R-ACC-03, F-ACC-24), 파기 대상인 [첫 로그인 전](#acc-first-pending) 계정의 미완료 동의 신청 정리(안) | policy → 회원 번호와 가입 요청 번호가 일치하는 미완료 신청만 정리(F-POL-12) | ☐ |
-| EV-ACC-02 | [세션](#acc-session) 종료 | [시민](#acc-citizen)·[배송기사](#acc-driver) [세션](#acc-session)이 끝날 때(R-ACC-06) | notification → 그 [세션](#acc-session) 기기의 푸시 등록 해제 | ☑ |
+| EV-ACC-02 | [세션](#acc-session) 종료 | [시민](#acc-citizen)·[배송기사](#acc-driver) [세션](#acc-session)을 실제로 끝낼 때(자연 만료 제외, R-ACC-06) | notification → 통지를 받은 뒤 해당 계정의 종료된 [세션](#acc-session)에 연결된 푸시 등록만 해제 | ☑ |
 | EV-ACC-03 | 탈퇴 취소 | 최종 거절로 원복할 때(F-ACC-09·26). 회원 번호·탈퇴 요청 번호 | 중앙 rental·billing → 해당 잠금 해제 / 지역 integration → 같은 회원·탈퇴 요청으로 F-BIL-23에서 탈퇴 처리 중 거절된 미저장 이용권만 원래 요청 번호·내용으로 재요청 | ☑ |
 | EV-ACC-04 | 탈퇴 확정 | 탈퇴가 확정될 때(F-ACC-09, F-ACC-26). 회원 번호, 탈퇴 요청 번호, 탈퇴 확정 시각을 담음. 재전송 시 최초 값 유지. 그 회원의 이관 기록이 있는 지자체마다 [해당 지역 전용 토픽](Account_API명세서.md#acc-region-topics)으로 한 건씩 따로 보내고 그 지역의 계정 요청 번호 목록만 담음(D-ACC-51) | 중앙 rental → [탈퇴 잠금](#acc-withdrawal-lock) 유지·통합 이력 정리 / 해당 지역 rental → 이용자 데이터 정리 / billing → 남은 이용권 소멸 / mileage → 잔액 소멸, 이후 적립·환불 복구 안 함 / notification → 푸시 등록 삭제 / policy → 동의 이력 분리 보관 / 지역 integration → 등록 응답이 없어도 요청 번호로 미처리 건 종료·임시 자료 파기, 이후 전송 차단 | 기존 처리 ☑ · 지역별 참조·타 지역 접근 차단 ☑ · 배포 환경 권한 검증 ☐ |
 | EV-ACC-05 | [배송기사](#acc-driver) 계정 상태 변경 | 기사 발급·정보 수정·중지 접수·확정·거절 원복·재개(F-ACC-14, F-ACC-16, F-ACC-17, F-ACC-23, F-ACC-25). 기사 계정 번호, [소속 지자체](#acc-affiliation) 번호, 이름·연락처, 계정 상태, [중지 요청 번호](#acc-stop-request)(중지일 때), 마지막으로 재개한 [중지 요청 번호](#acc-stop-request)(있으면 늘), 변경 버전을 담음 | 해당 지역 field-ops → 더 큰 변경 버전만 사본에 반영, 마지막 재개 대상 번호와 저장된 중지 요청 번호가 일치할 때만 해당 제한 해제 | ☑ |
@@ -1365,7 +1365,7 @@ flowchart TD
 **사전 조건**: 이 기기에 [세션](#acc-session)이 있음(제한 [세션](#acc-session) 포함)
 
 **사후 조건**
-- `ENDED`를 받으면 해당 [세션](#acc-session)이 끝났음을 확인하고 기기의 로그인 정보를 지운다.
+- `ENDED`를 받으면 해당 [세션](#acc-session)이 끝났음을 확인하고 기기의 로그인 정보를 지운다. 서버의 푸시 등록 해제는 이 응답과 별개로 진행된다.
 - `NOT_CURRENT`를 받거나 끝내 종료를 확인하지 못하면 기기 로그아웃만 완료한 것으로 안내한다(안, 프론트엔드 협의 전).
 
 **입력**: 종료 대상 [세션](#acc-session)의 유효한 [Access 토큰](#acc-tokens). Access 만료 시 같은 [세션](#acc-session)의 현재 [리프레시 토큰](#acc-tokens).
@@ -1381,6 +1381,10 @@ flowchart TD
 - **A2. 이미 끝난 세션**(2, 시작 조건: 앞선 로그아웃·다른 로그인·만료로 [세션](#acc-session)이 이미 끝남)
   1. 시스템은 `NOT_CURRENT`로 답한다. 종료 성공 응답을 잃어 같은 자격으로 다시 요청해도 현재 [세션](#acc-session)을 변경하거나 EV-ACC-02 세션 종료를 추가로 기록하지 않는다.
   2. 앱·웹은 `NOT_CURRENT`만으로 이미 끝난 경우와 자격을 검증할 수 없는 경우를 구분할 수 없다. E1의 종료 미확인 시 기기 정리와 안내를 따른다(안) → 끝
+
+**후속 흐름**
+- **P1. 서버의 푸시 등록 해제**(2, 시작 조건: notification이 시민·배송기사의 [EV-ACC-02 세션 종료](Account_API명세서.md#ev-acc-02)를 받음)
+  1. notification은 해당 계정의 종료된 세션에 연결된 푸시 등록만 해제한다. 통지가 오기 전에 공용 기기에서 다른 계정이 로그인해도 새 등록은 유지한다([F-NTF-04 계정 이벤트에 따른 푸시 등록 정리](../notification/Notification_기능명세서.md#ntf-f04)). 통지가 늦으면 그 사이 푸시가 한 번 전달될 수 있다(D-ACC-34, D-NTF-35).
 
 **예외 흐름**
 - **E1**(2·A1-1): 연결이 끊기거나 종료 기록에 실패하거나 응답을 잃으면 원래 [세션](#acc-session)의 유효한 자격으로 종료만 다시 요청할 수 있다.
@@ -1398,6 +1402,7 @@ flowchart TD
     classDef alt fill:#E6F4EA,stroke:#2E8B57,color:#1a1a1a
     classDef exc fill:#FCE8E6,stroke:#D93025,color:#1a1a1a
     classDef done fill:#3B6FD8,stroke:#3B6FD8,color:#ffffff
+    classDef post fill:#F1F3F4,stroke:#80868B,stroke-dasharray:4 3,color:#1a1a1a
 
     B1["1. 로그아웃 누름"]:::main
     B2["2. 토큰 검증·현재 세션 대조, 일치할 때만 종료"]:::main
@@ -1408,6 +1413,9 @@ flowchart TD
     end
     subgraph A2["A2. 이미 끝난 세션"]
         A21["A2-1. NOT_CURRENT · 세션 변경과 종료 이벤트 추가 없음"]:::alt
+    end
+    subgraph P1["P1. notification이 EV-ACC-02 수신"]
+        P11["P1-1. 해당 계정·세션의 푸시 등록만 해제"]:::post
     end
     OK(["로그아웃"]):::done
 
@@ -1422,6 +1430,7 @@ flowchart TD
     B2 -->|"자격 검증 불가·현재 리프레시 토큰 교체됨"| Keep["NOT_CURRENT · 세션 변경과 종료 이벤트 추가 없음"]:::exc --> E1
     B2 -->|"앞선 로그아웃·다른 로그인·만료로 이미 끝남"| A21
     B2 -->|"이번 요청으로 종료 · ENDED"| B3 --> OK
+    B2 -.->|"시민·배송기사 세션을 실제로 종료"| P11
     A21 -->|"A2-2. 종료 미확인"| E1
 ```
 
@@ -1432,6 +1441,8 @@ flowchart TD
 **업무 규칙**: R-ACC-06
 
 **연동**: EV-ACC-02, EV-ACC-06
+
+**미정**: `ENDED`를 받았을 때 앱·웹이 해당 세션의 로컬 푸시 등록도 지울지는 프론트엔드와 맞춘다(5.2).
 
 ---
 
@@ -3680,7 +3691,7 @@ flowchart TD
 
 - [integration과 맞출 것] [#776](https://github.com/MoDuTa/backend/issues/776)에서 F-ACC-23 지자체 상태 변경 반영 P1의 [제출 번호별 회신](Account_API명세서.md#acc-guidance-duplicate)과 [F-ITG-11 종료 확정본과 회원별 승계 결과 대조](../integration/Integration_기능명세서.md)의 번호 집합 대조·같은 범위의 상위 판 전량 교체를 연동 확인한다.
 - [integration과 맞출 것] [#777](https://github.com/MoDuTa/backend/issues/777)에서 F-ACC-29 이관 회원 일괄 등록 P5의 [종전 거절 건 복구](Account_API명세서.md#acc-late-retention)를 연동 확인한다. 원천별 최초 기간 미반영·미완료 확인 후 API-ACC-96을 기존 번호와 올바른 판·기간으로 재전송하고 필요하면 API-ACC-62를 기존 번호·내용과 새 묶음 키로 재확인한다. 지연 불일치의 EV-ACC-13 적용과 본인 알림은 별도 협의한다.
-- [프론트엔드와 맞출 것] F-ACC-05 로그아웃에서 `NOT_CURRENT`를 받거나 끝내 종료를 확인하지 못할 때 앱·웹별 로컬 푸시 등록 정리 범위와 안내 문구를 정한다.
+- [프론트엔드와 맞출 것] F-ACC-05 로그아웃에서 `ENDED`를 받았을 때 앱·웹이 해당 세션의 로컬 푸시 등록도 지울지 정한다. `NOT_CURRENT`를 받거나 끝내 종료를 확인하지 못할 때의 앱·웹별 로컬 푸시 등록 정리 범위와 안내 문구도 정한다.
 - [integration과 맞출 것] API-ACC-62·63의 WAITING과 회원 번호 NULL, PASS_REQUIRED, EV-ACC-12로 처음 회원 번호를 채우는 처리 및 재확인.
 - [Integration과 맞출 것] F-ACC-29 이관 회원 일괄 등록 E2·E8의 [정정 사례](Account_API명세서.md#acc-correction-cases)에서 최초 전송·오류 응답과 정정 이력의 연결, 원천 권리자 증빙 전달, 가입 대기 뒤 최초 연결 통지의 요청 번호와 시각을 대조한다.
 - [고객센터와 맞출 것] 서명 증빙의 발급·전달·회수 방법과 과거 번호의 권리자 증빙 기준. 확인되지 않은 건은 계속 보류한다.
