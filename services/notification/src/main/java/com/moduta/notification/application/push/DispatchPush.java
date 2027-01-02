@@ -5,6 +5,7 @@ import static java.util.Objects.requireNonNull;
 
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.notification.application.port.PushProvider;
+import com.moduta.notification.application.port.PushProvider.AuthFailure;
 import com.moduta.notification.application.port.PushProvider.Result;
 import com.moduta.notification.application.push.PushStore.Attempt;
 import com.moduta.notification.domain.PushTokenProtection;
@@ -63,6 +64,7 @@ public class DispatchPush {
                 result = new Result(UNKNOWN);
             }
             save(attempt, result, null);
+            if (result.authFailure() == AuthFailure.COMMON || result.authFailure() == AuthFailure.UNCLASSIFIED) return;
         }
     }
 
@@ -92,7 +94,14 @@ public class DispatchPush {
                 store.unlink(attempt.candidate());
                 store.finish(attempt, "PERM_FAILED", "TOKEN_INVALID", null);
             }
-            case REJECTED -> store.finish(attempt, "PERM_FAILED", "PROVIDER_REJECTED", null);
+            case REJECTED -> {
+                String reason = switch (result.authFailure()) {
+                    case COMMON -> "PROVIDER_AUTH_FAILED";
+                    case THIRD_PARTY -> "THIRD_PARTY_AUTH_ERROR";
+                    default -> "PROVIDER_REJECTED";
+                };
+                store.finish(attempt, "PERM_FAILED", reason, null);
+            }
             case QUOTA_EXCEEDED, UNAVAILABLE -> retry(attempt, result);
         }
     }
