@@ -23,7 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** F-NTF-03 알림 저장 및 전송. 실제 HTTP 응답이 끝나는 시점은 MockMvc로 확인할 수 없다. */
 class PopupHttpResponseTest {
     @Test
-    @DisplayName("API-NTF-10 접수 기록이 끝나기 전에 HTTP/1.1 클라이언트가 한글 팝업 전체를 받는다")
+    @DisplayName("API-NTF-10 접수 기록이 끝나기 전에 HTTP/1.1 클라이언트가 한글 팝업 전체와 다음 빈 응답을 받는다")
     void completeBeforeConfirmation(@TempDir Path base) throws Exception {
         var connections = mock(ManageWebConnection.class);
         var confirm = mock(ConfirmPopupDelivery.class);
@@ -36,7 +36,12 @@ class PopupHttpResponseTest {
                 .popupEnabled(true)
                 .popups(List.of(popup))
                 .build();
-        when(connections.execute(any())).thenReturn(result);
+        var empty = WebConnectionResult.builder()
+                .popupEnabled(true)
+                .popups(List.of())
+                .build();
+        when(connections.execute(any())).thenReturn(empty, result, empty);
+        var ports = new ConcurrentLinkedQueue<Integer>();
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         doAnswer(call -> {
@@ -56,7 +61,8 @@ class PopupHttpResponseTest {
             @Override
             protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
                 var user = new CurrentUser("admin", UserRole.CENTRAL_MASTER, null, "s1", null, null, null, null);
-                controller.poll(user, "c", response);
+                ports.add(request.getRemotePort());
+                controller.poll(user, "c", request, response);
             }
         });
         context.addServletMapping("/popups", "popup", false);
@@ -65,16 +71,33 @@ class PopupHttpResponseTest {
             tomcat.start();
             var uri = URI.create("http://127.0.0.1:" + tomcat.getConnector().getLocalPort() + "/popups");
             var request = HttpRequest.newBuilder(uri).build();
+            var warmup = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+                    .get(5, TimeUnit.SECONDS);
+            assertThat(warmup.headers().firstValue("Connection")).isEmpty();
             var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
             try {
                 assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
                 var response = pending.get(5, TimeUnit.SECONDS);
                 assertThat(response.statusCode()).isEqualTo(200);
+                assertThat(response.headers().firstValue("Connection")).contains("close");
                 assertThat(response.headers().firstValueAsLong("Content-Length"))
                         .hasValue(response.body().length);
                 var received = json.readTree(response.body()).at("/data/popups/0");
                 assertThat(received.get("title").asString()).isEqualTo(title);
                 assertThat(received.get("body").asString()).isEqualTo("자전거 3대");
+
+                var next = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+                        .get(5, TimeUnit.SECONDS);
+                assertThat(next.statusCode()).isEqualTo(200);
+                assertThat(json.readTree(next.body()).at("/data/popups").toString())
+                        .isEqualTo("[]");
+                assertThat(next.headers().firstValue("Connection")).isEmpty();
+                // 첫 빈 조회의 연결은 그대로 쓰고, 접수 중인 연결만 피한다.
+                assertThat(ports).hasSize(3);
+                var firstPort = ports.remove();
+                assertThat(ports.remove()).isEqualTo(firstPort);
+                assertThat(ports.remove()).isNotEqualTo(firstPort);
+                verify(confirm, only()).execute(result);
             } finally {
                 release.countDown();
             }

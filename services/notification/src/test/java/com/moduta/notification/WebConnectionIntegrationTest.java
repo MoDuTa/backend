@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.*;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -382,7 +383,8 @@ VALUES ('n-alarm','001','alarm','지자체 통신 장애','본문',now()-interva
                 throw new IOException("연결 종료");
             }
         };
-        assertThatThrownBy(() -> controller.poll(user, id, broken)).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> controller.poll(user, id, new MockHttpServletRequest(), broken))
+                .isInstanceOf(IOException.class);
         pending(id, "new", "COMM_OUTAGE");
         poll(id, admin())
                 .andExpect(jsonPath("$.data.popups.length()").value(1))
@@ -478,7 +480,7 @@ VALUES ('task','001',3,'op',6,now())
         pending(id, "uncertain", "COMM_OUTAGE");
         var user = new CurrentUser("admin", TENANT_MASTER, new TenantId("001"), "s1", null, null, null, null);
         var response = new MockHttpServletResponse();
-        controller.poll(user, id, new HttpServletResponseWrapper(response) {
+        controller.poll(user, id, new MockHttpServletRequest(), new HttpServletResponseWrapper(response) {
             @Override
             public void flushBuffer() throws IOException {
                 super.flushBuffer();
