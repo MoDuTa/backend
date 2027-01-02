@@ -29,6 +29,7 @@ import com.moduta.payment.domain.migration.MigratedPaymentRejectReason;
 import com.moduta.payment.domain.migration.TimePrecision;
 import java.time.OffsetDateTime;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -389,6 +390,28 @@ class InternalMigratedPaymentControllerTest {
     void rejectsNoToken() throws Exception {
         rejected(save(BODY), 401, "PAY_INTERNAL_AUTH_REQUIRED");
         rejected(find("001", "\"" + REQUEST_ID + "\""), 401, "PAY_INTERNAL_AUTH_REQUIRED");
+    }
+
+    @Test
+    @DisplayName("API-PAY-15·16 integration이 지자체 번호를 빠뜨리거나 형식을 틀리면 토큰을 찾지 못해 401")
+    void rejectsIntegrationWithoutTenant() throws Exception {
+        String ids = "\"" + REQUEST_ID + "\"";
+        rejected(withTenantHeader(save(BODY), null), 401, "PAY_INTERNAL_AUTH_REQUIRED");
+        rejected(withTenantHeader(find("001", ids), null), 401, "PAY_INTERNAL_AUTH_REQUIRED");
+        rejected(withTenantHeader(find("001", ids), "1"), 401, "PAY_INTERNAL_AUTH_REQUIRED");
+        verifyNoInteractions(saveMigratedPayment, findMigratedPayments);
+    }
+
+    /** integration의 맞는 토큰에 지자체 번호 헤더만 바꾼다. */
+    private static MockHttpServletRequestBuilder withTenantHeader(
+            MockHttpServletRequestBuilder request, @Nullable String tenantId) {
+        return fromIntegration(request).with(sent -> {
+            sent.removeHeader(ModutaHeaders.TENANT_ID);
+            if (tenantId != null) {
+                sent.addHeader(ModutaHeaders.TENANT_ID, tenantId);
+            }
+            return sent;
+        });
     }
 
     private static SaveMigratedPaymentResult saved() {

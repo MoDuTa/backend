@@ -79,8 +79,13 @@ class RemovedTenantTest {
     @DisplayName("F-SIM-11 5단계 배포 설정에서 뺀 지자체는 부르지 않고 대조 기록을 그대로 두며, 남은 지자체는 계속 대조한다")
     void skipsRemovedTenant() {
         clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
-        fixture.changeStation("001-S1", 1, 5, "OPERATING");
-        fixture.changeStation("002-S1", 1, 5, "OPERATING");
+        // 설정에서 빼기 전에 만든 002의 기록
+        fixture.jdbc()
+                .sql(
+                        "INSERT INTO copy_sync (tenant_id, source, next_sync_at) VALUES ('002', 'BIKE', :next), ('002', 'STATION', :next)")
+                .param("next", DeviceTestConfig.START)
+                .update();
+        reconcileCopies.execute();
         when(bikePort.listVersions(anyString(), any())).thenReturn(new VersionPage(Map.of(), null));
         when(stationPort.listVersions(anyString(), any())).thenReturn(new VersionPage(Map.of(), null));
         List<Map<String, Object>> removed = removedSyncs();

@@ -77,7 +77,7 @@
 - 단건 금액은 JSON 정수(원), 여러 건을 더한 합계는 10진 문자열입니다. 차수·순번·버전은 JSON 정수, 시각은 한국 시간대 ISO 8601입니다.
 - 목록은 `size` 기본 20, 최대 100이고 `cursor`는 서버가 준 값을 그대로 다시 보냅니다. 마지막이면 `page.nextCursor`가 null입니다. 조건을 바꾸면 첫 쪽부터 조회합니다.
 - 시민의 변경 요청(API-BIL-02·05·07)은 `Idempotency-Key`를 요청 고유값으로 저장합니다(80자 이하, 앱이 UUIDv7로 발급). 회원 안에서 같은 키와 같은 입력이면 처음 시도의 지금 상태를 답하고, 같은 키에 다른 입력이면 409 `BIL_KEY_CONFLICT`입니다. 공통 멱등 키 테이블을 쓰지 않고 업무 테이블에 두므로 24시간 뒤에도 같은 키가 새 거래를 만들지 않습니다(ERD 5장).
-- 모든 API에 6장의 공통 오류(400 `BIL_INVALID_INPUT`, 403 `BIL_FORBIDDEN`)가 더해집니다. 401과 역할 불일치의 403은 Gateway가 답합니다. 실패 응답은 `code`, `message`, `requestId`뿐입니다.
+- 모든 API에 6장의 공통 오류 400 `BIL_INVALID_INPUT`이, 내부 API에는 403 `BIL_FORBIDDEN`도 더해집니다. 401과 역할 불일치의 403은 Gateway가 답합니다. 실패 응답은 `code`, `message`, `requestId`뿐입니다.
 - 응답 표의 NULL Y는 값이 없을 때 null을 보낸다는 뜻입니다.
 
 **상태·코드 값**
@@ -132,7 +132,7 @@
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 200 | — | 탈퇴 처리 중, 전국 미납, 구매가 제한된 지자체, 보유·대기 이용권, 판매 중지·미반영 상품. `blockReasons`로 답함 | F-BIL-01 E1 · F-BIL-14 E1 |
+| 200 | — | 탈퇴 처리 중, 전국 미납, 구매가 제한된 지자체, 보유 이용권(환불 중 포함), 결제 대기 구매 주문, 판매 중지·미반영 상품. `blockReasons`로 답함 | F-BIL-01 E1 · F-BIL-14 E1 |
 | 503 | BIL_TENANT_COPY_MISSING | 지자체 상태 사본에 그 지자체가 없음. 응답과 따로 tenant에 한 번 물어 사본을 채움 | F-BIL-01 E2 |
 
 ```http
@@ -163,7 +163,7 @@ Authorization: Bearer <access-token>
 
 ### 2.2 API-BIL-02 이용권 구매 요청
 
-- POST `/me/billing/orders` · F-BIL-02 이용권 구매 및 발급 · D-BIL-01·03·04·19·22·24·38·47·57·61
+- POST `/me/billing/orders` · F-BIL-02 이용권 구매 및 발급 · D-BIL-01·03·04·19·22·24·38·47·57·61·71
 - 시민 본인, 일반 세션. 회원 행을 잡고 자격을 다시 확인한 뒤 구매 주문을 결제 대기로 먼저 저장하고, 구매 주문 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다. 앱은 받은 `paymentId`로 payment에 승인을 요청합니다. 최종 결과는 EV-PAY-01로 반영되고 API-BIL-10에서 확인합니다.
 - 같은 `Idempotency-Key`와 같은 입력이면 원 주문의 지금 상태를 200으로 답합니다(F-BIL-02 A1). 결제 번호를 아직 받지 못한 주문이면 같은 주문 번호로 결제 생성을 다시 부릅니다. 취소된 주문 뒤에 다시 사려면 새 키를 씁니다.
 - 조건 변경(F-BIL-02 E1의 뒷부분)은 새 조건을 돌려줘야 하므로 오류가 아니라 200 응답의 `result = TERMS_CHANGED`로 답합니다. `confirmedChangeSeq`가 지금 시행 중인 정책 버전의 `changeSeq`와 다르면 그 상품의 조건이 그대로여도 이렇게 답합니다. 앱은 `currentTerms`를 보여 주고 확인받은 뒤 새 `changeSeq`로 다시 요청합니다(D-BIL-19). 주문이 남지 않으므로 같은 `Idempotency-Key`를 써도 됩니다.
@@ -387,7 +387,7 @@ Authorization: Bearer <access-token>
 | 409 | BIL_PASS_NOT_REFUNDABLE | 발급 상태가 아님, 만료, 신청 기한 경과, 부분환불 안 함, 0원 이용권, 산정액 0원. 사유는 API-BIL-03의 `refundBlockReason` | F-BIL-04 E1 |
 | 409 | BIL_SUCCESSION_PASS_NOT_REFUNDABLE | 승계 이용권. 기존 운영기관 문의 안내 | F-BIL-04 E1 |
 | 409 | BIL_PASS_IN_USE | 해제 대기 중인 사용 표시가 남아 있거나, 사용이 확정된 대여의 요금 확정을 아직 받지 못함(진행 중 대여) | F-BIL-04 E1 |
-| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 | F-BIL-04 E1 |
+| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중이거나 탈퇴가 확정됨 | F-BIL-04 E1 |
 | 201 | — | payment가 환불 요청을 받지 않음(API-PAY-08의 404·409·400). `status = REJECTED`로 답하고 이용권은 발급 상태로 돌림 | F-BIL-04 E2 |
 | 201 | — | 환불 요청 응답을 확인할 수 없음. `status = CHECKING`으로 답하고 F-BIL-21이 확인 | F-BIL-04 E3 |
 | 409 | BIL_KEY_CONFLICT | 같은 요청 고유값에 다른 이용권 | 부록 B.1 |
@@ -1821,7 +1821,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 | BIL_INVALID_INPUT | 400 | 요청 값을 확인해 주세요 | 전체(필수 값 누락, 형식·범위 오류) | 고친 뒤 |
 | BIL_TENANT_REQUIRED | 400 | 지자체를 선택해 주세요 | API-BIL-04 · F-BIL-03 E1 | 고친 뒤 |
 | BIL_TOO_MANY_IDS | 400 | 한 번에 물을 수 있는 수를 넘음 | API-BIL-25 | 나눠서 |
-| BIL_FORBIDDEN | 403 | 권한이 없습니다 | 전체(역할·세션 종류가 맞지 않음, 내부 호출이 다른 지역의 지자체나 번호를 보냄) | 안 함 |
+| BIL_FORBIDDEN | 403 | 권한이 없습니다 | 내부 API 전체(다른 지역의 지자체나 번호를 보냄). 역할·세션 종류가 맞지 않으면 Gateway가 거절 | 안 함 |
 | BIL_INTERNAL_FORBIDDEN | 403 | 허용하지 않은 내부 호출 | API-BIL-20~25 | 안 함 |
 | BIL_OPERATOR_NOT_ALLOWED | 403 | 이 업무를 처리할 수 없습니다. 배정을 확인해 주세요 | API-BIL-16~19 · F-BIL-21 E3 | 안 함 |
 | BIL_PASS_NOT_FOUND | 404 | 이용권을 찾을 수 없습니다 | API-BIL-05 · F-BIL-04 E1 | 안 함 |

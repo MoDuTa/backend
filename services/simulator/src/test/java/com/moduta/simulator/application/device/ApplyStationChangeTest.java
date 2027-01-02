@@ -26,7 +26,7 @@ class ApplyStationChangeTest {
     DeviceFixture fixture;
 
     @Test
-    @DisplayName("F-SIM-11 3단계 대여소 사본을 만들고, 그 지자체의 대조 기록이 없으면 함께 만든다")
+    @DisplayName("F-SIM-11 3단계 대여소 사본을 만든다")
     void copiesStation() {
         fixture.changeStation(STATION, 7, 12, "OPERATING");
 
@@ -38,12 +38,6 @@ class ApplyStationChangeTest {
                 .containsEntry("status", "OPERATING")
                 .containsEntry("capacity", 12)
                 .containsEntry("station_version", 7L);
-        assertThat(fixture.jdbc()
-                        .sql("SELECT source || ' ' || to_char(next_sync_at AT TIME ZONE 'Asia/Seoul', 'MM-DD HH24:MI')"
-                                + " FROM copy_sync ORDER BY source")
-                        .query(String.class)
-                        .list())
-                .containsExactly("BIKE 12-25 02:01", "STATION 12-25 02:01");
     }
 
     @Test

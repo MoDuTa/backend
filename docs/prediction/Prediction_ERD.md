@@ -196,7 +196,7 @@ S는 이 지자체의 대여소 수입니다. 회차 수는 10분 주기(안)로
 | F-PRD-07 | 대여소 사본 대조 |
 | F-PRD-08 | AI팀 자료 내보내기 |
 
-prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순번(bigint)뿐이고, 둘 다 API마다 따로 발급합니다. 대여소 번호와 대여 번호는 지자체 번호를 앞에 붙인 40자, 센터 번호는 bike가 발급한 정비센터 번호 40자입니다. 계획 번호, 묶음 버전, 정책 이름, 모델 버전은 AI가 주는 값이고 40자 이하로 받기로 했습니다(12/30 AI팀 명세).
+prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순번(bigint)뿐이고, 둘 다 API마다 따로 발급합니다. 대여소 번호와 대여 번호는 지자체 번호를 앞에 붙인 40자, 센터 번호는 bike가 발급한 정비센터 번호(UUIDv7 36자)입니다. 계획 번호, 묶음 버전, 정책 이름, 모델 버전은 AI가 주는 값이고 40자 이하로 받기로 했습니다(12/30 AI팀 명세).
 
 **pod 2개에서 중복을 막는 장치.** 두 가지를 씁니다. 표의 '보장할 동작' 칸에 어느 것인지 적었습니다.
 
@@ -439,9 +439,9 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | `status` | varchar(16) | N | 'RUNNING' | 회차 상태. API마다의 성공과 실패는 `refresh_call`에 있음 | F-PRD-02·05 |
 | `reason` | varchar(24) | Y | 없음 | 건너뜀 사유 | F-PRD-02·05 |
 | `snapshot_at` | timestamptz | Y | 없음 | 입력을 모으는 시각. 재고와 이용 건수를 센 끝(제외). 예측 기준 시각 2분 전(D-PRD-19) | F-PRD-05 |
-| `input_station_count` | integer | N | 0 | 갱신 입력에 넣은 대여소 수. 세 요청이 같음 | F-PRD-02·05 |
-| `omitted_station_count` | integer | N | 0 | 담당 센터를 몰라 입력에서 뺀 대여소 수(D-PRD-33) | F-PRD-02·05 |
-| `no_ops_center_count` | integer | N | 0 | '현황 없음'으로 보낸 센터 수 | F-PRD-02·05 |
+| `input_station_count` | integer | N | 0 | 갱신 입력에 넣은 대여소 수. 세 요청이 같음. 재고 이벤트가 밀렸거나 묶음 버전이 없어 부르지 않은 회차는 넣으려던 대여소 수(D-PRD-46) | F-PRD-02·05 |
+| `omitted_station_count` | integer | N | 0 | 담당 센터를 몰라 입력에서 뺀 대여소 수(D-PRD-33). 예측 API를 부르지 않은 회차도 남김(D-PRD-46) | F-PRD-02·05 |
+| `no_ops_center_count` | integer | N | 0 | '현황 없음'으로 보낸 센터 수. 재고 이벤트가 밀렸거나 묶음 버전이 없어 부르지 않은 회차는 보내려던 센터 수(D-PRD-46) | F-PRD-02·05 |
 | `is_usage_lagged` | boolean | N | false | 이용 이벤트(EV-RNT-01·03) 소비가 입력을 모으는 시각까지 따라오지 못해 모든 대여소의 직전 10·30·60분 건수를 빈 값(null)으로 보낸 회차인지(D-PRD-27) | F-PRD-02·05 |
 | `started_at` | timestamptz | N | 없음 | 회차를 잡은 시각. 예측 기준 시각 2분 30초(안) 전(D-PRD-19) | F-PRD-02·05 |
 | `finished_at` | timestamptz | Y | 없음 | 세 호출이 모두 끝나 회차를 닫은 시각. 진행 중이면 NULL | F-PRD-02·05 |
@@ -825,7 +825,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 | CHECK | `ck_exp_file` | `(status = 'SUCCEEDED') = (row_count IS NOT NULL AND object_key IS NOT NULL) AND (row_count IS NULL OR row_count >= 0) AND attempt_count >= 1` | 파일을 올린 실행에만 줄 수와 파일 이름이 있음 | F-PRD-08 4단계 |
 | INDEX | `ix_exp_retry` | `(target_date) WHERE status = 'FAILED'` | 실패한 예측 오차 자료의 날짜 찾기. 1단계는 기록이 없는 날짜(E5)도 함께 찾으므로 PK로 봄 | F-PRD-08 E1 |
 
-**잡는 방법.** `INSERT … ON CONFLICT DO NOTHING`이 1행인 pod만 그 자료·날짜를 만듭니다. 예측 오차 자료는 실패로 남은 최근 7일(안) 안의 날짜를 `UPDATE … SET status = 'RUNNING', started_at = now(), finished_at = NULL, attempt_count = attempt_count + 1 WHERE export_type = 'FORECAST_ERROR' AND status = 'FAILED'`의 바뀐 행이 1인 pod만 다시 만듭니다. 그 안에서 행이 없는 날짜(그날 실행하지 못함, E5)도 이때 함께 만들고, 이번 대상 날짜처럼 `INSERT`가 1행일 때만 진행합니다. 최근 7일(안)은 대상 날짜가 실행하는 날의 7일(안) 전부터입니다. 지난 날짜를 만드는 것은 이번 대상 날짜를 `INSERT`한 pod뿐입니다. 이 조건이 없으면 두 pod가 함께 돌 때 한쪽이 다시 만들다 실패로 끝낸 날짜를 다른 쪽이 같은 날 또 잡습니다. 진행 중인 채 남은 지난 행(실행이 죽음)은 두 자료 모두 이번 대상 날짜를 `INSERT`한 pod가 먼저 `FAILED`로 닫습니다. 예측 오차 자료는 닫은 날짜도 위의 방법으로 이어서 다시 만들고, 대여소 기준정보는 지난 날짜를 다시 만들지 않으므로 닫기만 합니다(D-PRD-23). 올리기 직전에 마감(03:50, 안)이 지났는지 다시 보고, 지났으면 올리지 않고 `FAILED`로 끝냅니다(F-PRD-08 E4). 예측 오차 자료는 오래된 날짜부터 만들고 이번 대상 날짜를 마지막에 만듭니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다.
+**잡는 방법.** `INSERT … ON CONFLICT DO NOTHING`이 1행인 pod만 그 자료·날짜를 만듭니다. 예측 오차 자료는 실패로 남은 최근 7일(안) 안의 날짜를 `UPDATE … SET status = 'RUNNING', started_at = now(), finished_at = NULL, attempt_count = attempt_count + 1 WHERE export_type = 'FORECAST_ERROR' AND status = 'FAILED'`의 바뀐 행이 1인 pod만 다시 만듭니다. 그 안에서 행이 없는 날짜(그날 실행하지 못함, E5)도 이때 함께 만들고, 이번 대상 날짜처럼 `INSERT`가 1행일 때만 진행합니다. 최근 7일(안)은 대상 날짜가 실행하는 날의 7일(안) 전부터입니다. 지난 날짜를 만드는 것은 이번 대상 날짜를 `INSERT`한 pod뿐입니다. 이 조건이 없으면 두 pod가 함께 돌 때 한쪽이 다시 만들다 실패로 끝낸 날짜를 다른 쪽이 같은 날 또 잡습니다. 진행 중인 채 남은 지난 행(실행이 죽음)은 두 자료 모두 이번 대상 날짜를 `INSERT`한 pod가 먼저 `FAILED`로 닫습니다. 예측 오차 자료는 닫은 날짜도 위의 방법으로 이어서 다시 만들고, 대여소 기준정보는 지난 날짜를 다시 만들지 않으므로 닫기만 합니다(D-PRD-23). 올리기 직전에 마감 시각(03:50, 안)이 됐는지 다시 보고, 됐으면 올리지 않고 `FAILED`로 끝냅니다(F-PRD-08 E4). 예측 오차 자료는 오래된 날짜부터 만들고 이번 대상 날짜를 마지막에 만듭니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다.
 
 **이어지는 실패의 경보(D-PRD-36).** `UPDATE export_run SET status = 'FAILED', finished_at = now() WHERE export_type = ? AND target_date = ? AND status = 'RUNNING'`의 바뀐 행이 1이고, 같은 자료의 바로 전날(`target_date - 1`) 행이 `FAILED`나 `RUNNING`이면 같은 트랜잭션에서 보낸 날을 남깁니다. `STATION_MASTER`는 `UPDATE prediction_state SET station_master_alert_date = :오늘 WHERE station_master_alert_date IS NULL OR station_master_alert_date < :오늘`이고, `FORECAST_ERROR`는 `forecast_error_alert_date`에 같은 문장을 씁니다. 이 갱신의 바뀐 행도 1일 때만 EV-COM-01(`PRD_EXPORT_FAILED`)을 `outbox_event`에 넣습니다. `:오늘`은 대상 날짜가 아니라 실행하는 날(한국 날짜)입니다. 그래서 끝나지 않은 전날 행을 닫으면서 보낸 날에는 이번 대상이 또 실패해도 보내지 않습니다. 아직 예측을 시작하지 않은 지자체는 `prediction_state`에 행이 없을 수 있으므로, 내보내기를 시작할 때도 `INSERT … ON CONFLICT DO NOTHING`으로 만들어 둡니다(3.8). 이 경보는 이번 대상 날짜와, 다음 날 실행이 `FAILED`로 닫는 행에만 적용합니다(F-PRD-08 E1). 지난 날짜를 만들다 실패한 것만으로는 보내지 않습니다. 실행이 날마다 죽어도 다음 날 닫을 때 알게 됩니다. 대여소 기준정보는 전날 행이 없으면(그날 실행하지 못함) 보내지 않습니다. 예측 오차 자료는 전날 행이 없으면 이번 대상 날짜보다 먼저 만들어 행을 남기므로, 둘 다 실패하면 보냅니다. 그래서 기능을 처음 켠 날에도 올리지 못하면 그날 보냅니다.
 

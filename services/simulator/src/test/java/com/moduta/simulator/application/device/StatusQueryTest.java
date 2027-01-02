@@ -56,6 +56,9 @@ class StatusQueryTest {
     GetReadiness getReadiness;
 
     @Autowired
+    ReconcileCopies reconcileCopies;
+
+    @Autowired
     ListConsoleActions listConsoleActions;
 
     @Autowired
@@ -253,7 +256,7 @@ class StatusQueryTest {
     }
 
     @Test
-    @DisplayName("F-SIM-05 3단계 연결 수, 지자체별 단말 공통 설정, 결제 재현, 사본 대조 기록을 답한다. 키를 빠뜨린 지자체와 설정에 없는 지자체가 드러난다")
+    @DisplayName("F-SIM-05 2단계 연결 수, 지자체별 단말 공통 설정, 결제 재현, 사본 대조 기록을 답한다. 키를 빠뜨린 지자체와 설정에 없는 지자체가 드러난다")
     void showsReadiness() {
         fixture.linked("001-000001");
         fixture.load(TestKeys.create(), TestKeys.create());
@@ -267,6 +270,7 @@ class StatusQueryTest {
                     .build());
         }
         fixture.turnOn("PG", "PG", "CANCEL_NO_RESPONSE");
+        reconcileCopies.execute();
 
         GetReadinessResult readiness = getReadiness.execute();
 
@@ -287,7 +291,11 @@ class StatusQueryTest {
                 .containsExactly("CANCEL_NO_RESPONSE");
         assertThat(readiness.getCopySyncs())
                 .extracting(CopySyncResult::getTenantId, CopySyncResult::getSource, CopySyncResult::getLastSyncedAt)
-                .containsExactly(tuple("001", "BIKE", null), tuple("001", "STATION", null));
+                .containsExactly(
+                        tuple("001", "BIKE", null),
+                        tuple("001", "STATION", null),
+                        tuple("002", "BIKE", null),
+                        tuple("002", "STATION", null));
     }
 
     @Test
@@ -315,7 +323,7 @@ class StatusQueryTest {
     }
 
     @Test
-    @DisplayName("F-SIM-05 5단계 조작 기록을 최근 것부터 답하고, 같은 시각의 기록도 쪽 사이에서 빠지지 않는다")
+    @DisplayName("F-SIM-05 2단계 조작 기록을 최근 것부터 답하고, 같은 시각의 기록도 쪽 사이에서 빠지지 않는다")
     void listsActions() {
         fixture.changeStation("001-S1", 1, 5, "OPERATING");
         String deviceId = fixture.linked("001-000001");

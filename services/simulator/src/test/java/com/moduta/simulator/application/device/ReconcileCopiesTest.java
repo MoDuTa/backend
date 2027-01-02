@@ -65,6 +65,46 @@ class ReconcileCopiesTest {
         fixture.changeBike(BIKE, 3, null);
         when(bikePort.listVersions(anyString(), any())).thenReturn(EMPTY);
         when(stationPort.listVersions(anyString(), any())).thenReturn(EMPTY);
+        // 1분마다 도는 대조가 지자체마다 첫 대조 시각을 정해 둔다
+        reconcileCopies.execute();
+    }
+
+    @Test
+    @DisplayName("F-SIM-11 5단계 D-SIM-45 이벤트를 한 번도 받지 못한 지자체도 배포 설정에 있으면 대조해 자전거와 대여소를 채운다")
+    void reconcilesTenantWithoutEvents() {
+        when(bikePort.listVersions("002", null)).thenReturn(new VersionPage(Map.of("002-000001", 1L), null));
+        when(bikePort.getSnapshots("002", List.of("002-000001")))
+                .thenReturn(List.of(DeviceFixture.bike("002-000001", 1, null)));
+        when(stationPort.listVersions("002", null)).thenReturn(new VersionPage(Map.of("002-S1", 4L), null));
+        when(stationPort.getSnapshots("002", List.of("002-S1")))
+                .thenReturn(List.of(DeviceFixture.station("002-S1", 4, 7, "OPERATING", "002-B1")));
+        clock.moveTo(ZonedDateTime.parse("2026-12-25T02:02:00+09:00[Asia/Seoul]"));
+
+        assertThat(reconcileCopies.execute()).isEqualTo(4);
+
+        assertThat(fixture.count("bike_copy WHERE bike_no = '002-000001'")).isOne();
+        assertThat(fixture.count("virtual_beacon WHERE beacon_id = '002-B1' AND status = 'INSTALLED'"))
+                .isOne();
+        assertThat(fixture.count("copy_sync WHERE tenant_id = '002' AND last_synced_at IS NOT NULL"))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-SIM-11 5단계 D-SIM-45 대조 기록은 지자체마다 첫 대조 시각으로 만들고, 이미 있는 기록은 바꾸지 않는다")
+    void createsSyncsOnce() {
+        List<Map<String, Object>> created = syncs();
+        assertThat(created)
+                .extracting(sync -> sync.get("tenant_id") + " " + sync.get("source") + " " + sync.get("next_at"))
+                .containsExactly(
+                        "001 BIKE 12-25 02:01",
+                        "001 STATION 12-25 02:01",
+                        "002 BIKE 12-25 02:02",
+                        "002 STATION 12-25 02:02");
+
+        clock.moveTo(ZonedDateTime.parse("2026-12-24T10:00:00+09:00[Asia/Seoul]"));
+        assertThat(reconcileCopies.execute()).isZero();
+
+        assertThat(syncs()).isEqualTo(created);
     }
 
     @Test
@@ -133,6 +173,10 @@ class ReconcileCopiesTest {
         assertThat(sync("STATION")).containsEntry("fail_count", 0);
         assertThat(time("STATION", "next_sync_at")).isEqualTo("2026-12-26T02:01:00+09:00");
 
+        // 002의 대조는 001의 실패와 상관없이 제때 한다
+        clock.moveTo(ZonedDateTime.parse("2026-12-25T02:02:00+09:00[Asia/Seoul]"));
+        assertThat(reconcileCopies.execute()).isEqualTo(2);
+
         clock.moveTo(ZonedDateTime.parse("2026-12-25T03:01:00+09:00[Asia/Seoul]"));
         doReturn(EMPTY).when(bikePort).listVersions("001", null);
         assertThat(reconcileCopies.execute()).isOne();
@@ -165,6 +209,14 @@ class ReconcileCopiesTest {
 
     private void moveToSchedule() {
         clock.moveTo(ZonedDateTime.parse("2026-12-25T02:01:00+09:00[Asia/Seoul]"));
+    }
+
+    private List<Map<String, Object>> syncs() {
+        return fixture.jdbc()
+                .sql("SELECT *, to_char(next_sync_at AT TIME ZONE 'Asia/Seoul', 'MM-DD HH24:MI') AS next_at"
+                        + " FROM copy_sync ORDER BY tenant_id, source")
+                .query()
+                .listOfRows();
     }
 
     private Map<String, Object> sync(String source) {

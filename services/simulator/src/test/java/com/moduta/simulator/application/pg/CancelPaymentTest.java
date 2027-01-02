@@ -154,7 +154,7 @@ class CancelPaymentTest {
 
     @ParameterizedTest
     @CsvSource({"P1, 200, false", "P2, 300, false", "P1, 200, true"})
-    @DisplayName("F-SIM-12 같은 환불 번호에 결제 번호나 취소액이 다르면 409이고, 답하지 않은 취소도 같다")
+    @DisplayName("F-SIM-12 E4 같은 환불 번호에 결제 번호나 취소액이 다르면 409이고, 답하지 않은 취소도 같다")
     void rejectsDifferentRequest(String paymentId, int cancelAmount, boolean isFirstUnanswered) {
         fixture.approve("P1", 1000);
         fixture.approve("P2", 1000);

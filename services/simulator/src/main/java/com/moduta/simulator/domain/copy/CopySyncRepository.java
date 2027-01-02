@@ -22,7 +22,7 @@ public class CopySyncRepository {
 
     private final JdbcClient jdbc;
 
-    /** 그 지자체의 이벤트를 처음 받았으면 두 원본의 기록을 만든다. */
+    /** 그 지자체의 기록이 없으면 두 원본의 기록을 만든다. 있는 기록은 바꾸지 않는다. */
     public void createIfAbsent(String tenantId, OffsetDateTime nextSyncAt) {
         jdbc.sql("""
                 INSERT INTO copy_sync (tenant_id, source, next_sync_at)
