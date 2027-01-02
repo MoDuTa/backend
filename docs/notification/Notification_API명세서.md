@@ -67,6 +67,7 @@
 | F-NTF-03 시민 보안 변경 | EV-ACC-11 시민 계정 보안 변경 | 없음(이벤트) | 원인 번호·본인·종류·발행자로 중복 제거 |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 | EV-ACC-02, EV-ACC-04 | 없음(이벤트) | `session_block`·`account_block`을 먼저 저장해 커밋하고(PK), 등록 삭제는 다음 트랜잭션에서 함. `processed_event`는 표식이 아니라 등록 삭제와 같은 트랜잭션에 기록함. 삭제가 실패하면 이벤트를 다시 처리하며 표식은 그대로 둠. 두 번 받아도 결과가 같음 |
 | F-NTF-05 공지 게시·열람·삭제 · P1 중요 공지 알림 | API-NTF-13의 중요 공지 게시, 대상 묶음 수신(안) | 없음(이벤트) | `audience_batch`의 PK(공지·제공 서비스·범위·묶음 번호), `audience_member`의 PK(공지·계정), `uq_send_request_notice` |
+| F-NTF-05 공지 게시·열람·삭제 · P1-3 대상 복구 점검(안) | 중요 공지 게시·새 묶음(전체 2개 이상) 커밋 후, 재기동 시 미완료 공지 조회 후. `local` 또는 `test` 프로필에서 `moduta.notification.audience.synthetic-enabled=true`일 때만(5.5) | 주기 없음. 공지별로 1분과 발송 기한까지 남은 시간의 절반 중 짧은 시간 뒤 한 번 점검 | 공지를 먼저 잠그고 게시 상태·기한을 다시 확인. 같은 공지·제공처·범위·요청 종류·누락 번호 목록이 아웃박스에 있으면 중복 요청하지 않음 |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 | EV-POL-04 | 없음(이벤트) | `policy_receipt`의 PK와 `uq_policy_receipt_step`으로 `PENDING` 줄을 먼저 잡고 게시·내림 뒤 `DONE`. `uq_notice_active`로 예약마다 게시 중인 글 하나 |
 | 만료 정리(ERD 6장) | 절대 만료가 지난 기기 등록, 14일이 지난 알림의 물리 파기 등 | 미정(확인 필요). 조회와 발송 판정은 정리 여부와 무관하게 시각으로 함 | 조건을 건 삭제. 두 번 돌아도 결과가 같음 |
 
@@ -775,7 +776,8 @@ Authorization: Bearer <access-token>
 
 - POST `/central/notification/notices` · F-NTF-05 공지 게시·열람·삭제(기본 흐름 1·2, P1) · D-NTF-18, R-NTF-06·08
 - 운영자가 일반·중요 운영 공지를 게시한다. Gateway와 notification 모두 일반 세션의 중앙 MASTER만 허용한다(D-NTF-50). 약관·정책 공지는 이 API로 만들지 않는다(F-NTF-06 약관·정책 변경 공지 자동 게시·내림).
-- 게시 결과만 동기로 답한다. 중요 공지의 개인 발송(P1)은 게시 뒤 따로 이어지고 응답은 그 결과를 기다리지 않는다. P1은 EV-NTF-02로 대상 묶음을 요청한다. 묶음 회신은 미정이다(7장).
+- 게시 결과만 동기로 답한다. 중요 공지는 지정한 범위를 저장하고 개인 알림 대상 수집(P1)을 시작한다. 요청 가능한 범위에 EV-NTF-02를 보내며 회신이나 개인 발송 결과를 기다리지 않는다. 묶음 회신은 미정이다(7장).
+- 예를 들어 `IMPORTANT`에 `tenantIds=[]`, `roles=["CITIZEN"]`, `sources=["RENTAL"]`만 지정하면 201과 `isPersonalSendStarted=true`를 답한다. 전국 Rental은 지역 목록의 출처를 합의할 때까지 범위만 저장하므로 최초·복구 요청은 모두 0건이다(4.2, #796).
 - 같은 게시 계정이 멱등 키 보관 기간 안에 같은 `Idempotency-Key`와 내용으로 재시도하면 삭제 후에도 최초 게시 결과를 그대로 답한다.
 - RT-GWY-81에서 일반 세션을 확인한다. 게시·삭제 모두 Gateway가 보낸 세션 번호와 중앙 MASTER 역할을 확인한다. `X-Session-Type`은 신고 전용이라 없어도 되며, 전달되면 `NORMAL`만 허용한다.
 - (안) `ACCOUNT_OPERATOR`는 전체 공지만 볼 수 있어(D-NTF-54) 다른 역할과 함께라도 명시하면 400 `NTF_INVALID_REQUEST`로 거절한다. 지역·역할을 모두 비운 일반 공지는 그대로 열람할 수 있다.
@@ -800,7 +802,7 @@ Authorization: Bearer <access-token>
 | 201 | data.noticeType | string | N | 종류 |
 | 201 | data.status | string | N | `POSTED` 게시 중 |
 | 201 | data.postedAt | string | N | 게시 시각 |
-| 201 | data.isPersonalSendStarted | boolean | N | 개인 발송이 이어지는지. `IMPORTANT`면 true |
+| 201 | data.isPersonalSendStarted | boolean | N | 개인 알림 대상 수집 절차를 시작했는지. `IMPORTANT`면 true, `GENERAL`이면 false. 제공처별 요청 발행이나 개인 발송 여부를 나타내지 않음 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -1186,11 +1188,14 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 
 **중요 공지 대상 묶음 수신 시험안** · F-NTF-05 공지 게시·열람·삭제 P1, F-NTF-03 알림 저장 및 전송. 제공자 계약과 운영 구독은 미정이다. 아래 번호는 합성 시험용 제안이며 [Rental 7장](../rental/Rent_API명세서.md)·[Billing 7장](../billing/Billing_API명세서.md)과 Account에서 각각 확정해야 한다. 작업을 지정할 수 없는 게시 요청에는 FieldOps를 포함하지 않는다.
 
-- `local` 또는 `test` 프로필과 `moduta.notification.audience.synthetic-enabled=true`를 함께 쓰는 격리 환경에서만 회신 구독과 복구를 켠다. Rental은 `moduta.tenants`로 지역 토픽을 지정한다. 실제 연동 전에는 제공자별 발행 권한과 대상 보관·재현 기간도 맞춘다.
+- `local` 또는 `test` 프로필과 `moduta.notification.audience.synthetic-enabled=true`를 함께 쓰는 격리 환경에서만 회신 구독과 복구를 켠다. Rental은 `moduta.tenants`로 지역 토픽을 지정한다. 실제 연동 전에는 제공자별 발행 권한과 대상 보관·재현 기간도 맞춘다. 이때 일회성 복구 점검의 설정은 `config`에 두고, 예약 시각 결정과 호출은 `infra/scheduler`로, 대상 판정과 저장은 `application`으로 나누는 안을 검토한다([디렉터리 설계 4.5](../백엔드_디렉터리_설계.md#45-주기-작업)).
 - 제안 번호와 토픽은 `EV-RNT-14` / `{지자체 번호}.rental.notice-audience-replied`, `EV-BIL-04` / `central.billing.notice-audience-replied`, `EV-ACC-15` / `central.account.notice-audience-replied`다. 키는 `noticeId`, 판은 1이다. 봉투와 본문의 `tenantId`(전국은 명시적 null), `sourceService`, `noticeId`, `postedAt`, `scopeKey`, `role`을 4.2의 요청과 대조한다. 지역 토픽의 번호도 같아야 한다.
 - 게시 당시 대상은 제공자가 판정한다. 과거 이용자·게시 후 가입자를 제외하고 시작 전 이용권 포함 여부는 #796에서 정한다. `accountIds`는 계정 UUIDv7 배열이다. 한 트랜잭션의 처리량과 복구 요청 크기를 제한하려고 묶음당 1~500명, 전체 `batchTotal`은 1~10,000, `batchNo`는 1부터 전체 수까지로 제안한다. `empty`는 필수다. 일반 묶음은 `empty=false`, 0명만 `empty=true`, 두 수 모두 0, 빈 배열로 답한다.
 - 계정 목록은 순서와 중복을 빼고 비교한다. 같은 번호의 대상 또는 전체 수가 달라지면 최초 기록을 유지하고 충돌 회신을 실패 처리한다. 확인한 계정부터 공지별로 한 번만 저장한다. 같은 계정이 여러 지역에 속하면 첫 회신의 지역을 남긴다.
-- 순서가 뒤바뀐 정상 회신을 기다리기 위해 게시·새 묶음 커밋 후 공지별로 한 번, 재기동 시에도 미완료 공지를 점검한다(안). 대기는 1분과 남은 시간 절반 중 짧은 쪽으로 하고, DB 오류로 요청을 저장하지 못하면 1초·5초·30초 간격으로 기한과 상태를 다시 확인한다. 무응답은 `CHECK`, 일부 수신은 빠진 번호만 `RECOVERY`로 보낸다. 같은 범위·같은 누락 목록은 아웃박스에 이미 있으면 다시 넣지 않는다. 제공자는 게시 당시 명단으로 답한다. 응답 지연과 재요청 횟수는 협의가 필요하다.
+- 순서가 뒤바뀐 정상 회신을 기다리기 위해 중요 공지 게시 또는 새 묶음(전체 묶음 수가 2 이상) 저장을 커밋하면 점검을 예약한다(안). 재기동 때도 아래 후보에 같은 대기를 적용한다. 1분과 발송 기한까지 남은 시간의 절반 중 짧은 시간 뒤 한 번 점검하며, 같은 pod에서 이미 대기 중인 공지는 추가로 예약하지 않는다.
+- 재기동 때는 게시 중이고 발송 기한이 남은 중요 공지 중 한 범위라도 무응답(`batch_total`이 NULL)이거나 받은 묶음 수가 전체보다 적은 공지를 찾는다. 모든 범위가 수신 완료 또는 0명 회신이면 제외한다. 전국 Rental만 미완료여도 조회 후보에 들지만 이 범위는 4.2에 따라 요청을 보류한다.
+- 점검할 때는 공지를 먼저 잠그고 게시 상태와 발송 기한을 다시 확인한다. 요청 가능한 범위별로 무응답이면 `CHECK`, 일부 수신이면 빠진 번호만 `RECOVERY`로 요청한다. 완료한 제공처에는 다시 요청하지 않는다. 같은 공지·제공처·범위·요청 종류·누락 번호 목록이 아웃박스에 있으면 다시 넣지 않는다.
+- DB 오류로 복구 요청을 저장하지 못하면 1초·5초·30초 뒤 차례로 다시 점검한다. 제공자는 게시 당시 명단으로 답한다. 제공자 응답 지연과 재요청 횟수는 협의가 필요하다.
 
 **EV-POL-04의 필드를 두는 곳**
 
