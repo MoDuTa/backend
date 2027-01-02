@@ -386,9 +386,9 @@ Authorization: Bearer <access-token>
       "notificationId": "0193d4e7-1da0-7fa4-a501-f4c7b1637001",
       "sourceService": "RENTAL",
       "kind": "RETURN_DONE",
-      "title": "반납이 완료되었습니다",
-      "body": "확정 요금 1,000원",
-      "occurredAt": "2026-12-19T15:20:40+09:00",
+      "title": "반납 완료",
+      "body": "12월 19일 15:20에 반납했습니다. 요금은 1000원입니다. 미납 요금은 앱에서 결제해 주세요.",
+      "occurredAt": "2026-12-19T15:20:45+09:00",
       "receivedAt": "2026-12-19T15:20:46+09:00",
       "isRead": false,
       "readAt": null,
@@ -467,7 +467,7 @@ Authorization: Bearer <access-token>
 | 200 | data.tenantId | string | Y | 원인 지자체 번호 |
 | 200 | data.businessId | string | Y | 관련 업무의 번호. 없으면 본문만 보여 줌 |
 | 200 | data.noticeId | string | Y | 중요 운영 공지의 공지 번호. 있으면 API-NTF-12로 연결 |
-| 200 | data.params | object | N | `send_request.payload` 중 종류별 문구용 값만 반환. 측정·전달·순서 판정 값(`lockReceivedAt`, `channel`, `assignSeq` 등)은 제외하고 `RETURN_DONE`의 미확정 요금(`feeAmount`)은 null로 유지. 문구용 값이 없으면 빈 객체 |
+| 200 | data.params | object | N | `send_request.payload` 중 종류별 문구용 값만 반환. 측정·전달·순서 판정 값(`lockReceivedAt`, `channel`, `assignSeq` 등)은 제외. 아래 대여 알림의 문구용 값은 null도 그대로 반환. 문구용 값이 없으면 빈 객체 |
 | 200 | data.linkStatus | string | N | `ACTIVE` 연결 가능, `RELEASED` 청구 배정이 해제됨, `REASSIGNED` 청구 배정이 다른 담당자로 바뀜, `NONE` 연결 업무 없음. `RELEASED`·`REASSIGNED`이면 변경 표시만 보여 주고 업무로 연결하지 않음 |
 | 200 | data.markReason | string | Y | 이력 표시(API-NTF-06과 같음) |
 
@@ -480,6 +480,8 @@ Authorization: Bearer <access-token>
 | 404 | NTF_NOTIFICATION_NOT_FOUND | 요청한 계정이 볼 수 있는 범위에 그 알림이 없음(없는 번호, 다른 계정·관할·역할의 알림). 본문을 주지 않고 읽음과 건수를 바꾸지 않음 | F-NTF-02 E1 |
 | 404 | NTF_NOTIFICATION_EXPIRED | 볼 수 있는 알림이지만 처음 저장한 뒤 14일이 됨. 본문을 주지 않고 읽음과 건수를 바꾸지 않음. 미처리 업무는 해당 서비스의 업무 목록에서 확인 | F-NTF-02 E1 |
 
+- `RETURN_DONE`과 `THEFT_CONVERTED`는 `data.params.feeAmount`가 null이면 요금 미확정이다. `data.body`에는 금액 대신 ‘요금 확인 중’으로 안내한다(안). 확정된 0은 숫자 0으로 반환하고 0원으로 표시한다.
+- `OVERDUE_STARTED`는 도난 보류 중에도 `data.params.dueAt`을 반환한다. `data.params.theftConvertAt`은 null로 유지하고 `data.body`에는 예정 시각 대신 보류 사실을 알린다.
 - 반납 완료는 `params.returnStationId`, 기사 목적지 변경·긴급 회수는 발행자가 제공한 `params.newStationId`로 앱에서 대여소 이름을 표시할 수 있다. 알림 본문은 대여소 내부 번호를 넣지 않는다. notification은 이름을 얻으려고 다른 서비스를 호출하지 않는다.
 - F-NTF-02 E2(업무 화면을 열 수 없음, 업무 서비스 무응답, 공지 게시 종료)는 이 API의 오류가 아니다. 앱·웹이 연결 대상 서비스의 응답으로 안내한다. 공지는 API-NTF-12의 오류(F-NTF-05 E1·E3)로 안내한다.
 
@@ -494,9 +496,9 @@ Authorization: Bearer <access-token>
     "notificationId": "0193d4e7-1da0-7fa4-a501-f4c7b1637001",
     "sourceService": "RENTAL",
     "kind": "RETURN_DONE",
-    "title": "반납이 완료되었습니다",
-    "body": "확정 요금 1,000원",
-    "occurredAt": "2026-12-19T15:20:40+09:00",
+    "title": "반납 완료",
+    "body": "12월 19일 15:20에 반납했습니다. 요금은 1000원입니다. 미납 요금은 앱에서 결제해 주세요.",
+    "occurredAt": "2026-12-19T15:20:45+09:00",
     "receivedAt": "2026-12-19T15:20:46+09:00",
     "readAt": "2026-12-19T15:25:10+09:00",
     "isFirstRead": true,
@@ -1066,7 +1068,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | `alertType`에 서비스 접두어가 없음(`RETURN_DONE` 등 11개) | rental EV-RNT-07 | 발신 서비스와 함께 보므로 그대로 받음 | 없음(이름만 다름) |
 | 원인 번호가 UUIDv7이 아니라 업무값을 이은 문자열 | rental, billing, mileage, payment, field-ops, report(EV-RPT-02) | `cause_id`가 `text`라 그대로 받음. 길이는 200자 이하로 받음(안) | 없음 |
 | 전달 수단을 발행자가 지정(`params.channel` `INBOX`·`INBOX_PUSH`) | EV-RPT-04 | 그 값대로 전달(D-RPT-15) | 없음 |
-| 반납 완료 안내 지연(NF-NTF-05)의 시작 시각 | rental EV-RNT-07 `RETURN_DONE`의 `params.lockReceivedAt` | `send_request.payload`의 최상위 키 `lockReceivedAt`에 시간대가 포함된 ISO 8601 문자열을 그대로 저장. 재전송·복구 때도 최초 값을 유지. 같은 `request_id`의 `inbox_item.received_at`까지 측정(D-NTF-39). 반납 확정 시각(`occurredAt`)으로 대체하지 않음. 값이 없으면 측정에서 빼고 알림은 그대로 보냄(안) | 없음 |
+| 반납 완료 안내 지연(NF-NTF-05)의 시작 시각 | rental EV-RNT-07 `RETURN_DONE`의 `params.lockReceivedAt` | `send_request.payload`의 최상위 키 `lockReceivedAt`에 시간대가 포함된 ISO 8601 문자열을 그대로 저장. 재전송·복구 때도 최초 값을 유지. 같은 `request_id`의 `inbox_item.received_at`까지 측정(D-NTF-39). 반납 확정 시각(`occurredAt`)으로 대체하지 않음. 중앙에 자리 다시 잡기를 요청한 대여는 발행값이 null. 다른 발송 요건을 충족하고 이 시각만 없으면 F-NTF-03 E1을 적용하지 않고 알림은 그대로 보내되 지연 측정에서만 제외(안). 시작 시각이 없는 건과 알림함에 저장되지 않은 건은 따로 세고 0초로 계산하지 않음 | 대여와 누락 처리안 확인 |
 | 운영 경보의 메시지 키가 `paymentId` | payment EV-COM-01 | 키는 쓰지 않음. 중복은 원인 번호로 | 없음 |
 
 ### 5.3 알림 요청 이벤트
@@ -1096,13 +1098,13 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 
 | 발행자 | `alertType` | 기능명세서의 유형 | 대상(`target_type`) | 전달 수준 | 발행자의 `priority` · `validUntil` |
 |---|---|---|---|---|---|
-| rental | RETURN_DONE | 시민 01 반납 완료. `params.lockReceivedAt`(잠금 결과 최초 수신 시각)이 NF-NTF-05의 시작 시각 | `APP` | 알림함 + 푸시 | URGENT · 보낸 뒤 1시간 |
+| rental | RETURN_DONE | 시민 01 반납 완료. `params.lockReceivedAt`은 NF-NTF-05의 시작 시각(5.2). `params.feeAmount`가 null이면 요금 미확정(API-NTF-08) | `APP` | 알림함 + 푸시 | URGENT · 보낸 뒤 1시간 |
 | rental | RETURN_DENIED | 시민 02 반납 불가. `params.denyReason`에 따라 반납 방법을 안내하고 `params.isSessionDiscarded`가 참이면 예비 경로 해제도 안내한다. 초과 요금 계산 기한은 [시민 02의 공통 문구](Notification_기능명세서.md#ntf-catalog)를 쓴다. | `APP` | 알림함 + 푸시 | URGENT · 보낸 뒤 5분 |
 | rental | LOCK_INCOMPLETE | 시민 03 잠금 미완료 | `APP` | 알림함 + 푸시 | URGENT · 보낸 뒤 5분 |
 | rental | DUE_SOON | 시민 04 반납 예정 15분 전 | `APP` | 알림함 + 푸시 | NORMAL · 반납 예정 시각 |
-| rental | OVERDUE_STARTED | 시민 05 연체 시작 | `APP` | 알림함 + 푸시 | NORMAL · 도난 전환 예정 시각 |
+| rental | OVERDUE_STARTED | 시민 05 연체 시작. `params.theftConvertAt`이 null이면 예정 시각을 표시하지 않음. `validUntil`은 그대로 적용 | `APP` | 알림함 + 푸시 | NORMAL · 도난 전환 예정 시각 |
 | rental | THEFT_SOON | 시민 06 도난 전환 30분 전 | `APP` | 알림함 + 푸시 | NORMAL · 도난 전환 시각 |
-| rental | THEFT_CONVERTED | 시민 07 도난 전환 | `APP` | 알림함 + 푸시 | NORMAL · `params.reportableUntil`과 같은 시각(실제 도난 전환 시각부터 7일, D-RNT-252) |
+| rental | THEFT_CONVERTED | 시민 07 도난 전환. `params.feeAmount`가 null이면 요금 미확정(API-NTF-08) | `APP` | 알림함 + 푸시 | NORMAL · `params.reportableUntil`과 같은 시각(실제 도난 전환 시각부터 7일, D-RNT-252) |
 | rental | ADMIN_CHECKING | 시민 08 관리자 확인 중 | `APP` | 알림함만 | NORMAL · 보낸 뒤 24시간 |
 | rental | TENANT_STOPPED | 시민 09 운영 중지·종료 시 반납 안내 | `APP` | 알림함 + 푸시 | BULK · 72시간(안) |
 | rental | LATE_CONFIRMED | 뒤늦은 대여 확정. 자전거 번호와 대여 시작·반납 예정 시각(한국 시간)을 표시(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | URGENT · 반납 예정 시각 |
