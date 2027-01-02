@@ -25,20 +25,30 @@ public class RecheckRestoredMigrations {
               AND m.result='CLEAR'
             """;
 
+    private static final String RECEIVED = WAITING + " AND s.retention_years IS NOT NULL ";
+
     private record Candidate(String tenant, String source, String check, String currentPhone) {}
 
     // F-ACC-24. 원복 직후 중단된 경우도 DB의 원복 이력과 아직 열린 요청으로 찾는다.
     void recover() {
         String cursor = "";
         while (true) {
+            // 기간을 받은 대기 건의 판만 페이지마다 한 번 구한다. 교체 중에는 프로필 판과 현재 판이 다를 수 있다.
             var owners = jdbc.sql("""
+                    WITH waiting_versions AS MATERIALIZED (
+                        SELECT v.phone_key_version
+                        FROM (SELECT DISTINCT phone_key_version FROM migration_match WHERE result='CLEAR') v
+                        WHERE EXISTS (SELECT
+                    """ + RECEIVED + """
+                            AND m.phone_key_version=v.phone_key_version)
+                    )
                     SELECT a.account_id FROM account a JOIN citizen_profile p USING(account_id)
                     WHERE a.account_id>? AND a.status='ACTIVE' AND p.verified_at IS NOT NULL AND p.phone_key IS NOT NULL
                       AND EXISTS (SELECT FROM withdrawal_request w WHERE w.account_id=a.account_id AND w.status='RESTORED')
-                      AND EXISTS (SELECT
-                    """ + WAITING + """
-                        AND s.retention_years IS NOT NULL
-                        AND (m.phone_key=p.phone_key OR m.phone_key_version<>p.phone_key_version))
+                      AND (EXISTS (SELECT FROM waiting_versions v WHERE v.phone_key_version<>p.phone_key_version)
+                           OR EXISTS (SELECT
+                    """ + RECEIVED + """
+                               AND m.phone_key=p.phone_key))
                     ORDER BY a.account_id LIMIT 100
                     """)
                     .param(cursor)

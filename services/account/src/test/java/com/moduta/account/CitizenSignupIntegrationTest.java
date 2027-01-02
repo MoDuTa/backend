@@ -2088,6 +2088,65 @@ class CitizenSignupIntegrationTest {
     @MockitoSpyBean
     RecheckRestoredMigrations restoredMigrations;
 
+    @Test
+    @DisplayName("F-ACC-24·29 원복 대조 후보는 기간 수신 건과 프로필 판을 기준으로 여러 지역과 100명 경계에서 한 번씩 찾는다")
+    void restoredMigrationCandidates(@Autowired ExpireMigrations sweep) throws Exception {
+        for (String tenant : List.of("001", "002")) {
+            assertThat(submit(tenant, roster(tenant, "테스트", BIRTH_DATE, false)).result())
+                    .isEqualTo("WAITING");
+        }
+        var owners = new ArrayList<String>();
+        doAnswer(call -> {
+                    owners.add(call.getArgument(0, String.class));
+                    return null;
+                })
+                .when(restoredMigrations)
+                .execute(anyString());
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            jdbc.sql("""
+                INSERT INTO account(account_id,role_code,status,login_id,password_hash)
+                SELECT id,'CITIZEN',CASE WHEN id='rec206' THEN 'WITHDRAWING' ELSE 'ACTIVE' END,id,'$argon2id$v=19$fixture'
+                FROM (SELECT 'rec'||lpad(i::text,3,'0') id FROM generate_series(1,207) i) members
+                """).update();
+            jdbc.sql("""
+                INSERT INTO citizen_profile(account_id,role_code,phone_key,phone_key_version,phone_cipher,verified_at)
+                SELECT account_id,'CITIZEN',CASE WHEN account_id='rec001' THEN ? ELSE lpad(right(account_id,3),64,'0') END,
+                    1,decode('01'||repeat('00',37),'hex'),now() FROM account WHERE account_id LIKE 'rec%'
+                """).param(data.digest("phone", 1L, PHONE)).update();
+            jdbc.sql("""
+                INSERT INTO withdrawal_request(withdrawal_id,account_id,receipt_hash,receipt_expires_at,accepted_at,
+                    is_forfeit_agreed,consent_scope,status,rental_lock,billing_lock,reject_reason,first_deadline,first_retry_at)
+                SELECT account_id,account_id,account_id,now()+interval '1 day',now(),true,'v1','RESTORED',
+                    'REJECTED','WAITING','FEE_PENDING',now(),now()+interval '2 minutes'
+                FROM citizen_profile WHERE account_id LIKE 'rec%' AND account_id<>'rec207'
+                """).update();
+            sweep.execute();
+            assertThat(owners).isEmpty();
+            seedKnownRetention("001");
+            seedKnownRetention("002");
+            sweep.execute();
+            assertThat(owners).containsExactly("rec001");
+
+            // 교체 도중 기준 판을 먼저 또는 나중에 바꿔도 대조 대상은 각 프로필에 저장한 판을 따른다.
+            jdbc.sql("SET CONSTRAINTS fk_citizen_profile_phone_key_epoch DEFERRED")
+                    .update();
+            jdbc.sql("UPDATE citizen_profile SET phone_key_version=2 WHERE account_id BETWEEN 'rec003' AND 'rec207'")
+                    .update();
+            var expected = jdbc.sql("""
+                SELECT account_id FROM account WHERE account_id BETWEEN 'rec001' AND 'rec205' AND account_id<>'rec002'
+                ORDER BY account_id
+                """).query(String.class).list();
+            owners.clear();
+            sweep.execute();
+            assertThat(owners).containsExactlyElementsOf(expected);
+            jdbc.sql("UPDATE phone_key_epoch SET key_version=2").update();
+            owners.clear();
+            sweep.execute();
+            assertThat(owners).containsExactlyElementsOf(expected);
+        });
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"active", "expired", "withdrawing", "expiryFailure"})
     @DisplayName("F-ACC-24·29 원복 확정 직후 중단돼도 남은 대기 건은 재기동 후 기한을 다시 확인한다")
