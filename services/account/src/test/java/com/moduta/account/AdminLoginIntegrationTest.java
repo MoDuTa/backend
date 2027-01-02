@@ -21,6 +21,8 @@ import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jwt.SignedJWT;
 import java.security.*;
 import java.security.interfaces.RSAPublicKey;
+import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -152,13 +154,13 @@ class AdminLoginIntegrationTest {
 
     @Test
     @DisplayName("F-ACC-03 로그인 E1·E3·E4 비밀번호와 계정 중지, 임시 비밀번호 만료를 구분한다")
-    void rejected() throws Exception {
+    void rejected(@Autowired Clock clock) throws Exception {
         login("invalid")
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("ACC_LOGIN_FAILED"))
                 .andExpect(jsonPath("$.message").value("아이디 또는 비밀번호를 확인해 주세요."));
-        jdbc.sql("UPDATE account SET is_change_required=true,temporary_expires_at=now() WHERE account_id=?")
-                .param(id)
+        jdbc.sql("UPDATE account SET is_change_required=true,temporary_expires_at=? WHERE account_id=?")
+                .params(Timestamp.from(clock.instant().minusSeconds(60)), id)
                 .update();
         login(password)
                 .andExpect(status().isForbidden())

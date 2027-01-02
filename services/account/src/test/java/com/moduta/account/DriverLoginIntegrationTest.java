@@ -269,9 +269,9 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
 
     @Test
     @DisplayName("F-ACC-03 로그인 E4 만료된 임시 비밀번호로 세션을 발급하지 않는다")
-    void expired() throws Exception {
-        jdbc.sql("UPDATE account SET is_change_required=true,temporary_expires_at=now() WHERE account_id=?")
-                .param(driver)
+    void expired(@Autowired Clock clock) throws Exception {
+        jdbc.sql("UPDATE account SET is_change_required=true,temporary_expires_at=? WHERE account_id=?")
+                .params(Timestamp.from(clock.instant().minusSeconds(60)), driver)
                 .update();
         login(LOGIN, password)
                 .andExpect(status().isForbidden())
@@ -368,7 +368,7 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
 
     @Test
     @DisplayName("F-ACC-07 비밀번호 변경 E1·E2·E3 현재 비밀번호 오류, 같은 값, 로그인 후 만료 시 제한 세션을 유지한다")
-    void rejectChange() throws Exception {
+    void rejectChange(@Autowired Clock clock) throws Exception {
         temporaryPassword();
         var limited = actor(data(login(LOGIN, password)));
         String next = "New1!" + password;
@@ -380,8 +380,8 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value("ACC_PASSWORD_SAME"));
         }
-        jdbc.sql("UPDATE account SET temporary_expires_at=now() WHERE account_id=?")
-                .param(driver)
+        jdbc.sql("UPDATE account SET temporary_expires_at=? WHERE account_id=?")
+                .params(Timestamp.from(clock.instant().minusSeconds(60)), driver)
                 .update();
         change(limited, password, next)
                 .andExpect(status().isForbidden())
