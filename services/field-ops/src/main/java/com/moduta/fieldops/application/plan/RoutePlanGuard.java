@@ -288,7 +288,7 @@ public final class RoutePlanGuard {
                 long travelSec = travelSeconds(distToCenter, params.truckSpeedKmh());
                 long serviceSec = brokenLoad * params.serviceSecondsPerBike();
                 if (elapsedSec + travelSec + serviceSec > maxShift) {
-                    dropRemaining(steps, idx + 1, "TIME_LIMIT", droppedOut);
+                    dropRemaining(steps, idx + 1, "TIME_LIMIT", workingNodeIds, droppedOut);
                     break;
                 }
                 OffsetDateTime etaAt = startAt.plusSeconds(elapsedSec + travelSec);
@@ -310,28 +310,39 @@ public final class RoutePlanGuard {
 
             // 건너뛰기 쿨다운(30분) 대여소는 꼬리(tail) 재검증에서도 차단
             if (driver.cooldownStationIds().contains(stationId)) {
-                dropRemaining(steps, idx, "COOLDOWN", droppedOut);
+                dropRemaining(steps, idx, "COOLDOWN", workingNodeIds, droppedOut);
                 break;
             }
 
             // 비연속 재방문(A→B→A) 및 WORKING 대여소에 신규·타 기사 작업 추가/재방문 차단(uq_visit_open_station, T08 7.1절)
             // 단, 진행 중인 WORKING 대여소에서는 이 기사의 잠금 노드(lockedNodeId)와 본인 기존 배정 노드(workingNodeIds)만 선두 허용한다.
+            // 작업 중 대여소에 추가 필요량(신규)이나 타 기사 노드가 붙은 경우에는 그 단일 노드만 미배정으로 빼고 뒤 방문은 유지한다.
             boolean isLeadingWorkingOwnNode = workingStationId != null
                     && workingStationId.equals(stationId)
                     && (visits.isEmpty() || workingStationId.equals(lastStationId))
                     && allowedWorkingNodeIds.contains(node.nodeId());
-            boolean isConsecutiveSameStation = stationId.equals(lastStationId) && !stationId.equals(workingStationId);
-            if (!isLeadingWorkingOwnNode
-                    && !isConsecutiveSameStation
-                    && (visitedStations.contains(stationId) || stationId.equals(workingStationId))) {
-                dropRemaining(steps, idx, "CAPACITY", droppedOut);
+            if (!isLeadingWorkingOwnNode && stationId.equals(workingStationId)) {
+                if (!workingNodeIds.contains(node.nodeId())) {
+                    droppedOut.add(new DroppedTask(
+                            node.nodeId(),
+                            node.stationId(),
+                            node.workType(),
+                            node.quantity(),
+                            node.priority(),
+                            "CAPACITY"));
+                }
+                continue;
+            }
+            boolean isConsecutiveSameStation = stationId.equals(lastStationId);
+            if (!isLeadingWorkingOwnNode && !isConsecutiveSameStation && visitedStations.contains(stationId)) {
+                dropRemaining(steps, idx, "CAPACITY", workingNodeIds, droppedOut);
                 break;
             }
 
             int nextNormal = normalLoad + normalDelta(node);
             int nextBroken = brokenLoad + brokenDelta(node);
             if (nextNormal < 0 || nextNormal + nextBroken > MAX_TRUCK_CAPACITY) {
-                dropRemaining(steps, idx, "CAPACITY", droppedOut);
+                dropRemaining(steps, idx, "CAPACITY", workingNodeIds, droppedOut);
                 break;
             }
 
@@ -341,7 +352,7 @@ public final class RoutePlanGuard {
             long returnDist = correctedMeters(node.location(), centerLocation, params.roadDetourFactor());
             long returnSec = travelSeconds(returnDist, params.truckSpeedKmh());
             if (elapsedSec + travelSec + serviceSec + returnSec > maxShift) {
-                dropRemaining(steps, idx, "TIME_LIMIT", droppedOut);
+                dropRemaining(steps, idx, "TIME_LIMIT", workingNodeIds, droppedOut);
                 break;
             }
 
@@ -420,10 +431,14 @@ public final class RoutePlanGuard {
     }
 
     private static void dropRemaining(
-            List<Object> steps, int fromIndex, String erdReason, List<DroppedTask> droppedOut) {
+            List<Object> steps,
+            int fromIndex,
+            String erdReason,
+            Set<String> workingNodeIds,
+            List<DroppedTask> droppedOut) {
         for (int i = fromIndex; i < steps.size(); i++) {
             Object step = steps.get(i);
-            if (step instanceof TaskNode node) {
+            if (step instanceof TaskNode node && !workingNodeIds.contains(node.nodeId())) {
                 droppedOut.add(new DroppedTask(
                         node.nodeId(), node.stationId(), node.workType(), node.quantity(), node.priority(), erdReason));
             }

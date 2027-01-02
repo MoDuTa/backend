@@ -224,7 +224,9 @@ class RoutePlanGuardTest {
                 CENTER,
                 NOW,
                 PARAMS);
-        assertThat(blockedNew.routes().getFirst().visits()).hasSize(1);
+        assertThat(blockedNew.routes().getFirst().visits())
+                .extracting(RoutePlanGuard.ValidatedVisit::stationId)
+                .containsExactly("0101", "0102");
         assertThat(blockedNew
                         .routes()
                         .getFirst()
@@ -236,7 +238,7 @@ class RoutePlanGuardTest {
                 .isEqualTo(3);
         assertThat(blockedNew.droppedTasks())
                 .extracting(RoutePlanGuard.DroppedTask::nodeId)
-                .containsExactly("a2", "tb");
+                .containsExactly("a2");
 
         // 본인 WORKING 방문에 이미 배정된 두 번째 작업(workingNodeIds 포함)은 허용하고, 타 기사의 previous=true 작업은 차단한다
         var ownWorkingBroken = TaskNode.of("w-broken", "0101", STATION_A, TaskWorkType.BROKEN_RECOVER, 1, 2, true);
@@ -306,6 +308,40 @@ class RoutePlanGuardTest {
                 PARAMS);
         assertThat(otherBlocked.routes().getFirst().visits()).hasSize(1);
         assertThat(otherBlocked.droppedTasks())
+                .extracting(RoutePlanGuard.DroppedTask::nodeId)
+                .containsExactly("other-prev", "dep-b");
+
+        // 타 기사 노드가 선두 WORKING 본인 작업들 사이에 끼어들어도, 뒤따르는 본인 WORKING 노드는 droppedTasks에 중복 추가되지 않음
+        var interleavedOwnAfterOther = new DriverRoute(
+                "d1",
+                List.of(a1, otherDriverPrev, ownWorkingBroken, deployB),
+                List.of(
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0101",
+                                NOW,
+                                List.of(
+                                        new PlannedTask("a1", TaskWorkType.NORMAL_COLLECT, 3, 3),
+                                        new PlannedTask("other-prev", TaskWorkType.NORMAL_COLLECT, 2, 3),
+                                        new PlannedTask("w-broken", TaskWorkType.BROKEN_RECOVER, 1, 2))),
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0102",
+                                NOW.plusSeconds(327),
+                                List.of(new PlannedTask("dep-b", TaskWorkType.NORMAL_DEPLOY, 5, 3)))),
+                0L,
+                0L);
+        var ownNotDuplicatedInDrop = RoutePlanGuard.validateAndMergeRoutes(
+                List.of(d1Carry1),
+                List.of(interleavedOwnAfterOther),
+                Map.of(),
+                Map.of("d1", "0101"),
+                Map.of("d1", Set.of("a1", "w-broken")),
+                Map.of(),
+                CENTER,
+                NOW,
+                PARAMS);
+        assertThat(ownNotDuplicatedInDrop.droppedTasks())
                 .extracting(RoutePlanGuard.DroppedTask::nodeId)
                 .containsExactly("other-prev", "dep-b");
     }

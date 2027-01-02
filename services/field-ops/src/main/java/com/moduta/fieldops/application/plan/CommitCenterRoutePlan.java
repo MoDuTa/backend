@@ -36,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CommitCenterRoutePlan {
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     private static final long ALERT_VALID_MINUTES = 30L;
+    private static final int MAX_TRUCK_CAPACITY = 15;
     private static final Set<String> ALLOWED_ERD_REASONS = Set.of("NO_DRIVER", "CAPACITY", "TIME_LIMIT", "COOLDOWN");
 
     private final JdbcClient jdbc;
@@ -109,7 +110,7 @@ public class CommitCenterRoutePlan {
     }
 
     private record ActiveDriverRow(
-            String driverId, @Nullable String activeSessionId) {}
+            String driverId, @Nullable String activeSessionId, int normalLoad, int brokenLoad) {}
 
     private record OpenVisitRow(
             String visitId,
@@ -179,11 +180,12 @@ public class CommitCenterRoutePlan {
 
         // 1. 전역 잠금 순서 준수(데드락 방지): driver -> visit -> visit_task -> center_state
         Map<String, String> activeSessionByDriver = new HashMap<>();
+        Map<String, ActiveDriverRow> driverRowById = new HashMap<>();
         if (!command.sessionIdByDriver().isEmpty()) {
             List<String> sortedDriverIds =
                     command.sessionIdByDriver().keySet().stream().sorted().toList();
             List<ActiveDriverRow> driverRows = jdbc.sql("""
-                    select driver_id, active_session_id
+                    select driver_id, active_session_id, normal_load, broken_load
                       from driver
                      where driver_id in (:ids)
                      order by driver_id
@@ -193,6 +195,7 @@ public class CommitCenterRoutePlan {
                     .query(ActiveDriverRow.class)
                     .list();
             for (ActiveDriverRow dr : driverRows) {
+                driverRowById.put(dr.driverId(), dr);
                 if (dr.activeSessionId() != null) {
                     activeSessionByDriver.put(dr.driverId(), dr.activeSessionId());
                 }
@@ -306,11 +309,12 @@ public class CommitCenterRoutePlan {
         int assignedVisitCount = 0;
         int alertCount = 0;
 
-        // 3. 기사별 반영 계획 준비: 종료 세션·잔량 변동 신규 정차 기사 제외 시
+        // 3. 기사별 반영 계획 준비: 종료 세션·잔량 변동 신규 정차·보존 방문 포함 적재 한도 초과 기사 제외 시
         //    - routeConflictStations: 기존·신규 대여소를 모두 고정점 전파해 타 기사 중복/소실 차단
         //    - preservedStations: 실제 P 변동 대여소와 건너뛴 기사의 기존 담당 대여소만 유지해, 기존 배정이 없던 신규 대여소의 미배정(droppedTasks)은 정상 저장
         Set<String> routeConflictStations = new HashSet<>(preservedStations);
         Set<String> skippedDrivers = new HashSet<>();
+        List<DriverPlanContext> contexts = List.of();
         boolean propagated = true;
         while (propagated) {
             propagated = false;
@@ -349,140 +353,54 @@ public class CommitCenterRoutePlan {
                     }
                 }
             }
-        }
 
-        List<DriverPlanContext> contexts = new ArrayList<>();
-        for (ValidatedDriverRoute route : command.routes()) {
-            String driverId = route.driverId();
-            if (skippedDrivers.contains(driverId)) {
-                continue;
-            }
-            String liveSession = activeSessionByDriver.get(driverId);
-            if (liveSession == null) {
-                continue;
-            }
-
-            List<OpenVisitRow> driverVisits = visitsByDriver.getOrDefault(driverId, List.of());
-            List<OpenVisitRow> workingVisits = new ArrayList<>();
-            List<OpenVisitRow> fixedPlannedVisits = new ArrayList<>();
-            List<OpenVisitRow> replaceablePlanned = new ArrayList<>();
-
-            for (OpenVisitRow v : driverVisits) {
-                if ("WORKING".equals(v.status())) {
-                    workingVisits.add(v);
-                } else if ("MANUAL".equals(v.origin())
-                        || manualTaskVisitIds.contains(v.visitId())
-                        || lockedPlannedVisitIds.contains(v.visitId())
-                        || (v.stationId() != null && routeConflictStations.contains(v.stationId()))) {
-                    fixedPlannedVisits.add(v);
-                } else if ("PLANNED".equals(v.status()) && "AUTO".equals(v.origin())) {
-                    replaceablePlanned.add(v);
-                }
-            }
-
-            workingVisits.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
-            fixedPlannedVisits.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
-            replaceablePlanned.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
-            int maxWorkingSeq = workingVisits.stream()
-                    .mapToInt(OpenVisitRow::visitSeq)
-                    .max()
-                    .orElse(0);
-
-            Set<String> workingStations = new HashSet<>();
-            for (OpenVisitRow w : workingVisits) {
-                if (w.stationId() != null) {
-                    workingStations.add(w.stationId());
-                }
-            }
-            Map<String, OpenVisitRow> fixedPlannedByStation = new HashMap<>();
-            for (OpenVisitRow f : fixedPlannedVisits) {
-                if (f.stationId() != null) {
-                    fixedPlannedByStation.putIfAbsent(f.stationId(), f);
-                }
-            }
-
-            String oldFirstPlannedVisitId = replaceablePlanned.stream()
-                    .filter(v -> "STATION".equals(v.placeType()) && v.stationId() != null)
-                    .map(OpenVisitRow::visitId)
-                    .findFirst()
-                    .orElse(null);
-
-            Map<String, Deque<OpenVisitRow>> reusablePool = new HashMap<>();
-            for (OpenVisitRow v : replaceablePlanned) {
-                reusablePool
-                        .computeIfAbsent(visitMatchKey(v.placeType(), v.stationId()), k -> new ArrayDeque<>())
-                        .addLast(v);
-            }
-
-            // 새 노선 순서를 기준으로 보존 방문과 신규/재사용 방문을 상대 순서에 맞춰 병합
-            List<OrderedSlot> orderedSlots = new ArrayList<>();
-            Set<String> placedFixedVisitIds = new HashSet<>();
-            Set<String> keptReplaceableVisitIds = new HashSet<>();
-
-            for (ValidatedVisit v : route.visits()) {
-                if (v.placeType() == PlaceType.STATION && v.stationId() != null) {
-                    if (workingStations.contains(v.stationId())) {
-                        continue;
-                    }
-                    OpenVisitRow fixed = fixedPlannedByStation.get(v.stationId());
-                    if (fixed != null) {
-                        if (placedFixedVisitIds.add(fixed.visitId())) {
-                            orderedSlots.add(new FixedVisitSlot(fixed));
-                        }
-                        continue;
-                    }
-                }
-                Deque<OpenVisitRow> pool =
-                        reusablePool.get(visitMatchKey(v.placeType().name(), v.stationId()));
-                OpenVisitRow reused = pool != null ? pool.pollFirst() : null;
-                if (reused != null) {
-                    keptReplaceableVisitIds.add(reused.visitId());
-                }
-                orderedSlots.add(new PlannedVisitSlot(v, reused));
-            }
-
-            // 새 노선에 등장하지 않은 보존 방문(수동·처리 중 스캔 등)은 기본 맨 앞에 두고,
-            // 기존 순번이 더 앞선 방문이 있으면 그 바로 뒤에 삽입해 상대 순서를 유지한다.
-            for (OpenVisitRow fixed : fixedPlannedVisits) {
-                if (placedFixedVisitIds.contains(fixed.visitId())) {
+            // 보존 방문(WORKING·P 변동·수동·처리 중 스캔)을 포함한 최종 노선의 적재 한도를 실제 DB 적재량 기준으로 재검증
+            List<DriverPlanContext> candidateContexts = new ArrayList<>();
+            for (ValidatedDriverRoute route : command.routes()) {
+                String driverId = route.driverId();
+                if (skippedDrivers.contains(driverId)) {
                     continue;
                 }
-                int insertAt = 0;
-                for (int i = 0; i < orderedSlots.size(); i++) {
-                    Integer existingSeq = existingSeqOf(orderedSlots.get(i));
-                    if (existingSeq != null && existingSeq < fixed.visitSeq()) {
-                        insertAt = i + 1;
-                    }
+                String liveSession = activeSessionByDriver.get(driverId);
+                if (liveSession == null) {
+                    continue;
                 }
-                orderedSlots.add(insertAt, new FixedVisitSlot(fixed));
-                placedFixedVisitIds.add(fixed.visitId());
-            }
 
-            List<OpenVisitRow> obsoleteVisits = replaceablePlanned.stream()
-                    .filter(v -> !keptReplaceableVisitIds.contains(v.visitId()))
-                    .toList();
+                List<OpenVisitRow> driverVisits = visitsByDriver.getOrDefault(driverId, List.of());
+                DriverPlanContext ctx = buildDriverPlanContext(
+                        route,
+                        driverId,
+                        liveSession,
+                        driverVisits,
+                        manualTaskVisitIds,
+                        lockedPlannedVisitIds,
+                        routeConflictStations);
 
-            String newFirstStationId = orderedSlots.stream()
-                    .map(slot -> {
-                        if (slot instanceof FixedVisitSlot f) {
-                            return f.existingVisit().stationId();
+                ActiveDriverRow driverRow = driverRowById.get(driverId);
+                boolean hasNewPlannedVisit = ctx.orderedSlots().stream().anyMatch(s -> s instanceof PlannedVisitSlot);
+                if (driverRow != null
+                        && hasNewPlannedVisit
+                        && !isFinalRouteLoadFeasible(driverRow, driverVisits, ctx.orderedSlots(), tasksByVisit)) {
+                    skippedDrivers.add(driverId);
+                    propagated = true;
+                    for (OpenVisitRow v : driverVisits) {
+                        if (v.stationId() != null) {
+                            preservedStations.add(v.stationId());
+                            routeConflictStations.add(v.stationId());
                         }
-                        ValidatedVisit pv = ((PlannedVisitSlot) slot).visit();
-                        return pv.placeType() == PlaceType.STATION ? pv.stationId() : null;
-                    })
-                    .filter(Objects::nonNull)
-                    .findFirst()
-                    .orElse(null);
-
-            contexts.add(new DriverPlanContext(
-                    driverId,
-                    liveSession,
-                    route.appliedScheduledDepartureAt(),
-                    maxWorkingSeq,
-                    orderedSlots,
-                    obsoleteVisits,
-                    oldFirstPlannedVisitId,
-                    newFirstStationId));
+                    }
+                    for (ValidatedVisit v : route.visits()) {
+                        if (v.placeType() == PlaceType.STATION && v.stationId() != null) {
+                            routeConflictStations.add(v.stationId());
+                        }
+                    }
+                    break;
+                }
+                candidateContexts.add(ctx);
+            }
+            if (!propagated) {
+                contexts = candidateContexts;
+            }
         }
 
         // 4-0. 기사 간 재배정 시 기존 task_id 유지를 위해 폐기 방문과 재사용 방문에서 빠지는 AUTO 작업을 인계 후보 풀에 등록
@@ -1011,11 +929,47 @@ public class CommitCenterRoutePlan {
                             a.quantity() + b.quantity(), Math.min(a.priority(), b.priority()), a.erdReason()));
         }
 
+        // 건너뛴 기사의 신규 대여소 작업은 유실되지 않도록 CAPACITY 미배정 후보에 합산한다.
+        // 동일 대여소에 보존된 AUTO PLANNED 배정량이 있으면 아래 routeConflictStations 차감에서 자동 제외된다.
+        for (ValidatedDriverRoute route : command.routes()) {
+            if (!skippedDrivers.contains(route.driverId())) {
+                continue;
+            }
+            for (ValidatedVisit v : route.visits()) {
+                if (v.placeType() != PlaceType.STATION || v.stationId() == null) {
+                    continue;
+                }
+                if (preservedStations.contains(v.stationId())) {
+                    continue;
+                }
+                for (ValidatedTask t : v.tasks()) {
+                    if (t.workType() == TaskWorkType.CENTER_UNLOAD) {
+                        continue;
+                    }
+                    StationWorkKey key = new StationWorkKey(v.stationId(), t.workType());
+                    unassignedByKey.merge(
+                            key,
+                            new UnassignedAggregate(t.quantity(), t.priority(), "CAPACITY"),
+                            (a, b) -> new UnassignedAggregate(
+                                    a.quantity() + b.quantity(), Math.min(a.priority(), b.priority()), a.erdReason()));
+                }
+            }
+        }
+
         int unassignedQty = 0;
         for (Map.Entry<StationWorkKey, UnassignedAggregate> entry : unassignedByKey.entrySet()) {
             StationWorkKey key = entry.getKey();
             UnassignedAggregate agg = entry.getValue();
-            unassignedQty += agg.quantity();
+            int effectiveQty = agg.quantity();
+            if (routeConflictStations.contains(key.stationId())) {
+                // MANUAL·WORKING 보존량은 후보 생성 단계에서 이미 차감되므로, 확정 시 보존된 AUTO PLANNED 잔여량만 차감한다.
+                int retainedAutoPlanned = queryRetainedAutoPlannedPendingQty(centerId, key.stationId(), key.workType());
+                effectiveQty = Math.max(0, effectiveQty - retainedAutoPlanned);
+                if (effectiveQty == 0) {
+                    continue;
+                }
+            }
+            unassignedQty += effectiveQty;
             String appliedRule = resolveAppliedRule(key.workType(), key.stationId(), command);
             OpenTaskRow existingUnassigned = pollUnassigned(unassignedAutoByKey, key.stationId(), key.workType());
             if (existingUnassigned != null) {
@@ -1029,7 +983,7 @@ public class CommitCenterRoutePlan {
                            and status = 'OPEN'
                            and visit_id is null
                         """)
-                        .param("assignedQty", existingUnassigned.doneQty() + agg.quantity())
+                        .param("assignedQty", existingUnassigned.doneQty() + effectiveQty)
                         .param("priority", agg.priority())
                         .param("appliedRule", appliedRule)
                         .param("reason", agg.erdReason())
@@ -1051,7 +1005,7 @@ public class CommitCenterRoutePlan {
                         .param("centerId", centerId)
                         .param("stationId", key.stationId())
                         .param("workType", key.workType().name())
-                        .param("assignedQty", agg.quantity())
+                        .param("assignedQty", effectiveQty)
                         .param("priority", agg.priority())
                         .param("appliedRule", appliedRule)
                         .param("reason", agg.erdReason())
@@ -1297,5 +1251,226 @@ public class CommitCenterRoutePlan {
 
     private static String slotTaskKey(String driverId, int slotIdx, String workType) {
         return driverId + "#" + slotIdx + "#" + workType;
+    }
+
+    private int queryRetainedAutoPlannedPendingQty(String centerId, String stationId, TaskWorkType workType) {
+        Integer pending = jdbc.sql("""
+                select coalesce(sum(greatest(0, vt.assigned_qty - vt.done_qty)), 0)
+                  from visit_task vt
+                  join visit v on v.visit_id = vt.visit_id
+                 where vt.center_id = :centerId
+                   and vt.station_id = :stationId
+                   and vt.work_type = :workType
+                   and vt.status = 'OPEN'
+                   and vt.origin = 'AUTO'
+                   and v.origin = 'AUTO'
+                   and v.status = 'PLANNED'
+                """)
+                .param("centerId", centerId)
+                .param("stationId", stationId)
+                .param("workType", workType.name())
+                .query(Integer.class)
+                .single();
+        return pending != null ? pending : 0;
+    }
+
+    private static DriverPlanContext buildDriverPlanContext(
+            ValidatedDriverRoute route,
+            String driverId,
+            String liveSession,
+            List<OpenVisitRow> driverVisits,
+            Set<String> manualTaskVisitIds,
+            Set<String> lockedPlannedVisitIds,
+            Set<String> routeConflictStations) {
+        List<OpenVisitRow> workingVisits = new ArrayList<>();
+        List<OpenVisitRow> fixedPlannedVisits = new ArrayList<>();
+        List<OpenVisitRow> replaceablePlanned = new ArrayList<>();
+
+        for (OpenVisitRow v : driverVisits) {
+            if ("WORKING".equals(v.status())) {
+                workingVisits.add(v);
+            } else if ("MANUAL".equals(v.origin())
+                    || manualTaskVisitIds.contains(v.visitId())
+                    || lockedPlannedVisitIds.contains(v.visitId())
+                    || (v.stationId() != null && routeConflictStations.contains(v.stationId()))) {
+                fixedPlannedVisits.add(v);
+            } else if ("PLANNED".equals(v.status()) && "AUTO".equals(v.origin())) {
+                replaceablePlanned.add(v);
+            }
+        }
+
+        workingVisits.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
+        fixedPlannedVisits.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
+        replaceablePlanned.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
+        int maxWorkingSeq =
+                workingVisits.stream().mapToInt(OpenVisitRow::visitSeq).max().orElse(0);
+
+        Set<String> workingStations = new HashSet<>();
+        for (OpenVisitRow w : workingVisits) {
+            if (w.stationId() != null) {
+                workingStations.add(w.stationId());
+            }
+        }
+        Map<String, OpenVisitRow> fixedPlannedByStation = new HashMap<>();
+        for (OpenVisitRow f : fixedPlannedVisits) {
+            if (f.stationId() != null) {
+                fixedPlannedByStation.putIfAbsent(f.stationId(), f);
+            }
+        }
+
+        String oldFirstPlannedVisitId = replaceablePlanned.stream()
+                .filter(v -> "STATION".equals(v.placeType()) && v.stationId() != null)
+                .map(OpenVisitRow::visitId)
+                .findFirst()
+                .orElse(null);
+
+        Map<String, Deque<OpenVisitRow>> reusablePool = new HashMap<>();
+        for (OpenVisitRow v : replaceablePlanned) {
+            reusablePool
+                    .computeIfAbsent(visitMatchKey(v.placeType(), v.stationId()), k -> new ArrayDeque<>())
+                    .addLast(v);
+        }
+
+        List<OrderedSlot> orderedSlots = new ArrayList<>();
+        Set<String> placedFixedVisitIds = new HashSet<>();
+        Set<String> keptReplaceableVisitIds = new HashSet<>();
+
+        for (ValidatedVisit v : route.visits()) {
+            if (v.placeType() == PlaceType.STATION && v.stationId() != null) {
+                if (workingStations.contains(v.stationId())) {
+                    continue;
+                }
+                OpenVisitRow fixed = fixedPlannedByStation.get(v.stationId());
+                if (fixed != null) {
+                    if (placedFixedVisitIds.add(fixed.visitId())) {
+                        orderedSlots.add(new FixedVisitSlot(fixed));
+                    }
+                    continue;
+                }
+            }
+            Deque<OpenVisitRow> pool =
+                    reusablePool.get(visitMatchKey(v.placeType().name(), v.stationId()));
+            OpenVisitRow reused = pool != null ? pool.pollFirst() : null;
+            if (reused != null) {
+                keptReplaceableVisitIds.add(reused.visitId());
+            }
+            orderedSlots.add(new PlannedVisitSlot(v, reused));
+        }
+
+        for (OpenVisitRow fixed : fixedPlannedVisits) {
+            if (placedFixedVisitIds.contains(fixed.visitId())) {
+                continue;
+            }
+            int insertAt = 0;
+            for (int i = 0; i < orderedSlots.size(); i++) {
+                Integer existingSeq = existingSeqOf(orderedSlots.get(i));
+                if (existingSeq != null && existingSeq < fixed.visitSeq()) {
+                    insertAt = i + 1;
+                }
+            }
+            orderedSlots.add(insertAt, new FixedVisitSlot(fixed));
+            placedFixedVisitIds.add(fixed.visitId());
+        }
+
+        List<OpenVisitRow> obsoleteVisits = replaceablePlanned.stream()
+                .filter(v -> !keptReplaceableVisitIds.contains(v.visitId()))
+                .toList();
+
+        String newFirstStationId = orderedSlots.stream()
+                .map(slot -> {
+                    if (slot instanceof FixedVisitSlot f) {
+                        return f.existingVisit().stationId();
+                    }
+                    ValidatedVisit pv = ((PlannedVisitSlot) slot).visit();
+                    return pv.placeType() == PlaceType.STATION ? pv.stationId() : null;
+                })
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+
+        return new DriverPlanContext(
+                driverId,
+                liveSession,
+                route.appliedScheduledDepartureAt(),
+                maxWorkingSeq,
+                orderedSlots,
+                obsoleteVisits,
+                oldFirstPlannedVisitId,
+                newFirstStationId);
+    }
+
+    private static boolean isFinalRouteLoadFeasible(
+            ActiveDriverRow driverRow,
+            List<OpenVisitRow> driverVisits,
+            List<OrderedSlot> orderedSlots,
+            Map<String, List<OpenTaskRow>> tasksByVisit) {
+        int normalLoad = driverRow.normalLoad();
+        int brokenLoad = driverRow.brokenLoad();
+
+        List<OpenVisitRow> workingVisits = driverVisits.stream()
+                .filter(v -> "WORKING".equals(v.status()))
+                .sorted(Comparator.comparingInt(OpenVisitRow::visitSeq))
+                .toList();
+        for (OpenVisitRow w : workingVisits) {
+            if ("CENTER".equals(w.placeType())) {
+                brokenLoad = 0;
+                continue;
+            }
+            for (OpenTaskRow t : tasksByVisit.getOrDefault(w.visitId(), List.of())) {
+                int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                if ("NORMAL_COLLECT".equals(t.workType())) {
+                    normalLoad += rem;
+                } else if ("NORMAL_DEPLOY".equals(t.workType())) {
+                    normalLoad -= rem;
+                } else if ("BROKEN_RECOVER".equals(t.workType())) {
+                    brokenLoad += rem;
+                } else if ("CENTER_UNLOAD".equals(t.workType())) {
+                    brokenLoad = 0;
+                }
+            }
+            if (normalLoad < 0 || normalLoad + brokenLoad > MAX_TRUCK_CAPACITY) {
+                return false;
+            }
+        }
+
+        for (OrderedSlot slot : orderedSlots) {
+            if (slot instanceof FixedVisitSlot fixedSlot) {
+                OpenVisitRow f = fixedSlot.existingVisit();
+                if ("CENTER".equals(f.placeType())) {
+                    brokenLoad = 0;
+                    continue;
+                }
+                for (OpenTaskRow t : tasksByVisit.getOrDefault(f.visitId(), List.of())) {
+                    int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                    if ("NORMAL_COLLECT".equals(t.workType())) {
+                        normalLoad += rem;
+                    } else if ("NORMAL_DEPLOY".equals(t.workType())) {
+                        normalLoad -= rem;
+                    } else if ("BROKEN_RECOVER".equals(t.workType())) {
+                        brokenLoad += rem;
+                    } else if ("CENTER_UNLOAD".equals(t.workType())) {
+                        brokenLoad = 0;
+                    }
+                }
+            } else {
+                ValidatedVisit pv = ((PlannedVisitSlot) slot).visit();
+                if (pv.placeType() == PlaceType.CENTER) {
+                    brokenLoad = 0;
+                    continue;
+                }
+                for (ValidatedTask vt : pv.tasks()) {
+                    switch (vt.workType()) {
+                        case NORMAL_COLLECT -> normalLoad += vt.quantity();
+                        case NORMAL_DEPLOY -> normalLoad -= vt.quantity();
+                        case BROKEN_RECOVER -> brokenLoad += vt.quantity();
+                        case CENTER_UNLOAD -> brokenLoad = 0;
+                    }
+                }
+            }
+            if (normalLoad < 0 || normalLoad + brokenLoad > MAX_TRUCK_CAPACITY) {
+                return false;
+            }
+        }
+        return true;
     }
 }

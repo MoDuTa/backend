@@ -7,14 +7,20 @@ import com.moduta.common.event.consume.EventProcessor;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.fieldops.application.plan.ReceiveRelocationPlan;
 import com.moduta.fieldops.application.plan.ReceiveTruckTargets;
+import com.moduta.fieldops.application.plan.RunCenterJudgment;
+import com.moduta.fieldops.application.plan.RunCenterJudgment.JudgmentRequest;
+import com.moduta.fieldops.application.plan.RunCenterJudgment.JudgmentTrigger;
 import com.moduta.fieldops.application.plan.dto.RelocationPlanCommand;
 import com.moduta.fieldops.application.plan.dto.TruckTargetsCommand;
 import com.moduta.fieldops.infra.event.consume.dto.RelocationPlanPayload;
 import com.moduta.fieldops.infra.event.consume.dto.TruckTargetsPayload;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
@@ -22,6 +28,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class PredictionPlanHandler {
+    private static final Logger log = LoggerFactory.getLogger(PredictionPlanHandler.class);
     private static final EventType<RelocationPlanPayload> RELOCATION_PLAN =
             new EventType<>("EV-PRD-02", 1, RelocationPlanPayload.class);
     private static final EventType<TruckTargetsPayload> TRUCK_TARGETS =
@@ -31,19 +38,46 @@ public class PredictionPlanHandler {
     private final DeploymentNames names;
     private final ReceiveRelocationPlan receiveRelocationPlan;
     private final ReceiveTruckTargets receiveTruckTargets;
+    private final RunCenterJudgment runCenterJudgment;
 
     @KafkaListener(topics = "#{@regionTopics.of('prediction','relocation-plan')}")
     public void relocationPlan(EventEnvelope event) {
         String tenantId = requireRegionalTenant(event);
-        events.process(
-                event, RELOCATION_PLAN, payload -> receiveRelocationPlan.execute(toPlanCommand(tenantId, payload)));
+        AtomicReference<RelocationPlanCommand> accepted = new AtomicReference<>();
+        events.process(event, RELOCATION_PLAN, payload -> {
+            RelocationPlanCommand command = toPlanCommand(tenantId, payload);
+            if (receiveRelocationPlan.execute(command)) {
+                accepted.set(command);
+            }
+        });
+        RelocationPlanCommand command = accepted.get();
+        if (command != null) {
+            triggerJudgment(command.centerId(), JudgmentTrigger.PLAN_EVENT, command.baseAt());
+        }
     }
 
     @KafkaListener(topics = "#{@regionTopics.of('prediction','truck-targets')}")
     public void truckTargets(EventEnvelope event) {
         String tenantId = requireRegionalTenant(event);
-        events.process(
-                event, TRUCK_TARGETS, payload -> receiveTruckTargets.execute(toTargetsCommand(tenantId, payload)));
+        AtomicReference<TruckTargetsCommand> accepted = new AtomicReference<>();
+        events.process(event, TRUCK_TARGETS, payload -> {
+            TruckTargetsCommand command = toTargetsCommand(tenantId, payload);
+            if (receiveTruckTargets.execute(command)) {
+                accepted.set(command);
+            }
+        });
+        TruckTargetsCommand command = accepted.get();
+        if (command != null) {
+            triggerJudgment(command.centerId(), JudgmentTrigger.TARGET_EVENT, command.baseAt());
+        }
+    }
+
+    private void triggerJudgment(String centerId, JudgmentTrigger trigger, OffsetDateTime baseAt) {
+        try {
+            runCenterJudgment.execute(JudgmentRequest.forEvent(centerId, trigger, baseAt));
+        } catch (RuntimeException ex) {
+            log.warn("예측 이벤트 후속 판단 실패 centerId={} trigger={}: {}", centerId, trigger, ex.getMessage());
+        }
     }
 
     private String requireRegionalTenant(EventEnvelope event) {
