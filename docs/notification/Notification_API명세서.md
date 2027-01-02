@@ -1055,7 +1055,8 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 
 | 차이 | 어디 | notification의 처리 | 맞출 곳 |
 |---|---|---|---|
-| 지자체와 무관한 이벤트의 봉투 `tenantId`가 `null` | account EV-ACC-02(시민)·04·08, [Account 4.10](../account/Account_API명세서.md#ev-com-01)의 EV-COM-01 중 `ACC_WITHDRAWAL_UNRESOLVED`만 해당(`params.tenantId` 필드 없음) | `send_request.tenant_id`를 비움. 운영 경보의 중복 색인은 `coalesce(tenant_id, '000')`로 봄 | 없음 |
+| 지자체와 무관한 이벤트의 봉투 `tenantId`가 `null` | account EV-ACC-02(시민)·04·08 | `send_request.tenant_id`를 비움 | 없음 |
+| EV-COM-01 운영 경보의 봉투 `tenantId`가 `null` | [Account 4.10](../account/Account_API명세서.md#ev-com-01)에서 보내는 경보 중에는 `ACC_WITHDRAWAL_UNRESOLVED`만 해당(`params.tenantId` 필드 없음)<br>[Billing 4장](../billing/Billing_API명세서.md#4-보내는-이벤트)·[4.3](../billing/Billing_API명세서.md#ev-com-01)의 `BIL_USAGE_MARK_STALE`·`BIL_WITHDRAWAL_CONFLICT`<br>[Mileage 4.2](../mileage/Mileage_API명세서.md#ev-com-01)의 `MIL_NO_ANNUAL_BUDGET` | `send_request.tenant_id`를 비움. 운영 경보의 중복 색인은 `coalesce(tenant_id, '000')`로 봄 | 없음 |
 | 봉투 `tenantId`와 `params.tenantId`가 같음 | account EV-COM-01 중 `ACC_DRIVER_STOP_UNRESOLVED`·`ACC_TENANT_FOLLOWUP_FAILED` | 봉투의 지자체 번호를 `send_request.tenant_id`에 저장 | 없음 |
 | `alertType`에 서비스 접두어가 없음(`RETURN_DONE` 등 11개) | rental EV-RNT-07 | 발신 서비스와 함께 보므로 그대로 받음 | 없음(이름만 다름) |
 | 원인 번호가 UUIDv7이 아니라 업무값을 이은 문자열 | rental, billing, mileage, payment, field-ops, report(EV-RPT-02) | `cause_id`가 `text`라 그대로 받음. 길이는 200자 이하로 받음(안) | 없음 |
