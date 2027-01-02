@@ -27,30 +27,74 @@ class MigrationCorrections {
     private final MigrationLinks links;
 
     // 잘못 보낸 참조를 열거나 다른 회원에게서 찾지 않는다. 검사한 본인 참조와 구분해 해시만 남긴다.
-    Outcome referenceError(String tenant, Command c, Member x, Checked match) {
+    Outcome referenceError(String tenant, Command c, Member x, Checked match, boolean intakeEnabled) {
         var held = Outcome.held("DATA_REF_MISMATCH");
-        if (match.closed() || match.refHash() == null || !"CLEAR".equals(match.verdict())) return held;
-        // 가입 대기는 소유자가 없어도 이미 접수한 건이다. 같은 요청이면 미등록 오류 근거를 새로 쓰지 않는다.
-        var accepted = jdbc.sql("""
-                SELECT (migration_id,source_id,check_id,previous_request_id) IS NOT DISTINCT FROM (?,?,?,?)
-                FROM migration_request WHERE tenant_id=? AND request_id=? AND first_result IN ('WAITING','LINKED','CREATED')
+        var changed = Outcome.held("REQUEST_CHANGED");
+        // 전국에서 유일한 요청 번호를 먼저 대조한다. 정정 때 편입한 직전 참조 오류는 아래의 오류 근거로만 확인한다.
+        var request = jdbc.sql("""
+                SELECT (tenant_id,migration_id,source_id,coalesce(r.check_id,h.check_id),previous_request_id)
+                    IS NOT DISTINCT FROM (?,?,?,?,?)
+                FROM migration_request r
+                -- 종료 시 요청의 검사 번호를 파기해도 접수 근거에는 남는다.
+                LEFT JOIN migration_receipt h USING(tenant_id,migration_id,source_id,request_id)
+                WHERE request_id=? AND r.first_reason IS DISTINCT FROM 'DATA_REF_MISMATCH'
                 """)
-                .params(c.migrationRef(), match.source(), match.checkId())
+                .params(tenant, c.migrationRef(), match.source(), match.checkId())
                 .param(x.previousRequestId())
-                .params(tenant, x.accountRequestId())
+                .param(x.accountRequestId())
                 .query(Boolean.class)
                 .optional();
-        if (accepted.isPresent()) return accepted.get() ? held : Outcome.held("REQUEST_CHANGED");
-        if (x.previousRequestId() != null) return held;
+        if (request.isPresent()) return request.get() ? held : changed;
         String hash = AccountInputs.digest(x.memberDataRef());
-        if (jdbc.sql("""
-                SELECT EXISTS(SELECT FROM migration_receipt WHERE tenant_id=? AND migration_id=? AND source_id=?
-                    AND check_id=? AND request_id=? AND rejected_ref_hash=? AND first_reason='DATA_REF_MISMATCH')
+        // 중복 접수 번호나 미등록 오류 번호는 요청 표에 없을 수 있다.
+        record Receipt(boolean sameScope, boolean rejected, boolean sameHash) {}
+        var receipt = jdbc.sql("""
+                SELECT (tenant_id,migration_id,source_id,check_id)=(?,?,?,?),
+                    rejected_ref_hash IS NOT NULL,rejected_ref_hash=?
+                FROM migration_receipt WHERE request_id=?
                 """)
-                .params(tenant, c.migrationRef(), match.source(), match.checkId(), x.accountRequestId(), hash)
+                .params(tenant, c.migrationRef(), match.source(), match.checkId(), hash, x.accountRequestId())
+                .query((rs, n) -> new Receipt(rs.getBoolean(1), rs.getBoolean(2), rs.getBoolean(3)))
+                .optional();
+        if (receipt.isPresent()) {
+            var old = receipt.get();
+            if (!old.sameScope()) return changed;
+            if (old.rejected()) return x.previousRequestId() == null && old.sameHash() ? held : changed;
+        }
+        // 신규 접수 중지 중에도 번호 대조는 계속하되 미등록 오류 근거는 남기지 않는다.
+        boolean canRecord = intakeEnabled
+                && receipt.isEmpty()
+                && x.previousRequestId() == null
+                && !match.closed()
+                && match.refHash() != null
+                && "CLEAR".equals(match.verdict())
+                && lockUnownedSource(tenant, c, match);
+        // 중복 전송은 현재 요청과 판·직전 번호가 같아야 한다. 새 판의 정정은 직전 보류 근거를 따로 대조한다.
+        var duplicate = jdbc.sql("""
+                SELECT (migration_id,coalesce(r.check_id,h.check_id),previous_request_id) IS NOT DISTINCT FROM (?,?,?)
+                FROM migration_request r
+                LEFT JOIN migration_receipt h USING(tenant_id,migration_id,source_id,request_id)
+                WHERE tenant_id=? AND source_id=? AND r.first_reason IS DISTINCT FROM 'DATA_REF_MISMATCH'
+                  AND (original_request_id IS NULL OR previous_request_id IS NOT NULL)
+                  AND NOT EXISTS (SELECT FROM migration_request next WHERE next.tenant_id=r.tenant_id
+                      AND next.source_id=r.source_id AND next.previous_request_id=r.request_id)
+                ORDER BY r.created_at DESC LIMIT 1
+                """)
+                .params(c.migrationRef(), match.checkId())
+                .param(x.previousRequestId())
+                .params(tenant, match.source())
                 .query(Boolean.class)
-                .single()) return held;
-        if (jdbc.sql("""
+                .optional();
+        if (duplicate.orElse(false)) return held;
+        if (x.previousRequestId() != null)
+            return findPrior(tenant, c, x, match, true).isPresent() ? held : changed;
+        if (duplicate.isPresent() || missingReference(tenant, x, match)) return changed;
+        if (canRecord) recordReferenceError(tenant, c, x, match, hash);
+        return held;
+    }
+
+    private boolean lockUnownedSource(String tenant, Command c, Checked match) {
+        return jdbc.sql("""
                 SELECT s.source_id FROM migration_source s JOIN tenant_followup f USING(tenant_id)
                 JOIN migration_check c USING(tenant_id)
                 WHERE s.tenant_id=? AND s.source_id=? AND s.account_id IS NULL AND NOT s.is_closed
@@ -60,20 +104,23 @@ class MigrationCorrections {
                       AND m.source_id=s.source_id AND m.member_ref_hash=? AND m.result='CLEAR')
                 FOR UPDATE OF s
                 """)
-                .params(tenant, match.source(), match.checkId(), c.migrationRef(), match.refHash())
+                .params(tenant, match.source(), match.checkId(), c.migrationRef())
+                .param(match.refHash())
                 .query(String.class)
                 .optional()
-                .isEmpty()) return held;
-        int saved = jdbc.sql("""
-                INSERT INTO migration_receipt AS h(tenant_id,migration_id,source_id,check_id,request_id,
+                .isPresent();
+    }
+
+    // 일시 보류처럼 접수 근거만 남은 원천도 미등록 참조 오류로 바꾸지 않는다.
+    private void recordReferenceError(String tenant, Command c, Member x, Checked match, String hash) {
+        jdbc.sql("""
+                INSERT INTO migration_receipt(tenant_id,migration_id,source_id,check_id,request_id,
                     member_ref_hash,rejected_ref_hash,first_result,first_reason)
                 SELECT :tenant,:migration,:source,:check,:id,:expected,:hash,'HELD','DATA_REF_MISMATCH'
                 WHERE NOT EXISTS(SELECT FROM migration_request
                     WHERE request_id=:id OR (tenant_id=:tenant AND source_id=:source))
-                  AND NOT EXISTS(SELECT FROM migration_receipt WHERE tenant_id=:tenant AND source_id=:source AND request_id<>:id)
-                ON CONFLICT(request_id) DO UPDATE SET request_id=excluded.request_id
-                  WHERE (h.tenant_id,h.migration_id,h.source_id,h.check_id,h.member_ref_hash,h.rejected_ref_hash)
-                    =(excluded.tenant_id,excluded.migration_id,excluded.source_id,excluded.check_id,excluded.member_ref_hash,excluded.rejected_ref_hash)
+                  AND NOT EXISTS(SELECT FROM migration_receipt WHERE tenant_id=:tenant AND source_id=:source)
+                ON CONFLICT(request_id) DO NOTHING
                 """)
                 .param("tenant", tenant)
                 .param("migration", c.migrationRef())
@@ -83,7 +130,6 @@ class MigrationCorrections {
                 .param("hash", hash)
                 .param("expected", match.refHash())
                 .update();
-        return saved == 1 ? held : Outcome.held("REQUEST_CHANGED");
     }
 
     enum Kind {
@@ -118,6 +164,10 @@ class MigrationCorrections {
     }
 
     Optional<Prior> prior(String tenant, Command c, Member x, Checked m) {
+        return findPrior(tenant, c, x, m, false);
+    }
+
+    private Optional<Prior> findPrior(String tenant, Command c, Member x, Checked m, boolean referenceOnly) {
         if (x.previousRequestId() == null || x.accountRequestId().equals(x.previousRequestId()))
             return Optional.empty();
         return jdbc.sql("""
@@ -130,7 +180,9 @@ class MigrationCorrections {
             LEFT JOIN migration_receipt h ON h.tenant_id=v.tenant_id AND h.source_id=v.source_id
                  AND h.migration_id=:migration AND h.request_id=:prior
             JOIN migration_check old ON old.tenant_id=v.tenant_id AND old.check_id=coalesce(r.check_id,h.check_id)
-            WHERE v.tenant_id=:tenant AND v.source_id=:source AND v.check_id=:check AND v.result='CLEAR'
+            WHERE v.tenant_id=:tenant AND v.source_id=:source AND v.check_id=:check
+              -- 전화번호 중복 정정판은 참조 오류를 분류할 때만 이전 판의 보류 번호를 대조한다.
+              AND (v.result='CLEAR' OR (:referenceOnly AND v.result='DUPLICATE' AND r.request_id IS NOT NULL))
               AND current_check.status='DONE' AND current_check.migration_id=:migration
               AND current_check.legacy_org_id=old.legacy_org_id AND old.status='DONE'
               AND (old.migration_id IS NULL OR old.migration_id=:migration)
@@ -153,6 +205,7 @@ class MigrationCorrections {
                 .param("source", m.source())
                 .param("check", m.checkId())
                 .param("prior", x.previousRequestId())
+                .param("referenceOnly", referenceOnly)
                 .param("id", x.accountRequestId())
                 .query((rs, n) -> new Prior(
                         Kind.valueOf(rs.getString(1)),

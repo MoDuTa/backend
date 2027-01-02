@@ -452,7 +452,7 @@ public class RegisterMigration {
         var match = input.checked();
         if (input.rejected() != null
                 && "DATA_REF_MISMATCH".equals(input.rejected().reason()))
-            return check.intakeEnabled() ? corrections.referenceError(tenant, command, m, match) : input.rejected();
+            return corrections.referenceError(tenant, command, m, match, check.intakeEnabled());
         if (input.rejected() != null
                 && (m.previousRequestId() != null
                         || "REQUEST_CHANGED".equals(input.rejected().reason())
