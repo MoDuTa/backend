@@ -1,8 +1,11 @@
 package com.moduta.rental.regional.domain.lock;
 
+import com.moduta.rental.regional.domain.beacon.BeaconDenial;
 import com.moduta.rental.regional.domain.device.EventRef;
 import com.moduta.rental.regional.domain.device.Position;
 import com.moduta.rental.regional.domain.device.StatusReport.BeaconId;
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -76,6 +79,33 @@ public class LockJudgementRepository {
                 .param("eventSeq", event.eventSeq())
                 .query(Boolean.class)
                 .single();
+    }
+
+    /**
+     * 비콘이 없거나 확인할 수 없어 반납하지 못한 잠금. 판정한 순서로 준다.
+     *
+     * <p>쓸 수 있는 GPS가 모자라 가운데 위치가 없는 잠금은 어느 대여소인지 알 수 없어 뺀다(D-RNT-249).
+     *
+     * @param judgedFrom 이때부터
+     * @param judgedBefore 이때 전까지
+     */
+    public List<BeaconDenial> findBeaconDenials(OffsetDateTime judgedFrom, OffsetDateTime judgedBefore) {
+        return jdbc.sql("""
+                SELECT judgement_id, bike_no, deny_reason, center_latitude, center_longitude, judged_at
+                FROM lock_judgement
+                WHERE deny_reason IN ('NO_BEACON', 'BEACON_UNKNOWN') AND center_latitude IS NOT NULL
+                  AND judged_at >= :judgedFrom AND judged_at < :judgedBefore
+                ORDER BY judged_at, judgement_id
+                """)
+                .param("judgedFrom", judgedFrom)
+                .param("judgedBefore", judgedBefore)
+                .query((rs, row) -> new BeaconDenial(
+                        rs.getLong("judgement_id"),
+                        rs.getString("bike_no"),
+                        DenyReason.valueOf(rs.getString("deny_reason")),
+                        new Position(rs.getBigDecimal("center_latitude"), rs.getBigDecimal("center_longitude")),
+                        rs.getObject("judged_at", OffsetDateTime.class)))
+                .list();
     }
 
     /**

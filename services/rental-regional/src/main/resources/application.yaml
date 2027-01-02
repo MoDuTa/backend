@@ -25,6 +25,7 @@ moduta:
       - long-unrecovered-changed
       - migrated-ride-saved
       - station-stock-changed
+      - beacon-check-needed
       - tenant-status-saved
       - notification-requested
       - ops-alert-requested
