@@ -3501,7 +3501,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632972
 ### 2.63 API-ACC-73 확정 통지 충돌 건 등록
 
 - POST `/ops/account/manual-checks` · F-ACC-31 수동 확인 건 조회·배정(A1 확정 통지 충돌 건 등록) · R-ACC-09 · D-ACC-47·54
-- billing이 받은 확정 통지와 billing의 잠금이 다르면(Billing F-BIL-20 E1) billing은 ROOT에게 운영 경보만 보낸다. account는 이 충돌을 이벤트나 호출로 받지 않으므로, 경보를 받은 ROOT가 탈퇴 요청 번호로 충돌 건을 등록한다. 등록한 건은 미배정으로 열리고 ROOT가 [API-ACC-74](#api-acc-74)로 배정한다.
+- account는 [billing 충돌 경보](../billing/Billing_API명세서.md#ev-com-01)(`BIL_WITHDRAWAL_CONFLICT`, Billing F-BIL-20 회원 탈퇴 취소와 확정 E1)를 직접 받지 않는다. 경보를 받은 ROOT가 충돌 건을 등록하고 미배정으로 열린 건을 [API-ACC-74](#api-acc-74)로 배정한다.
+- ROOT는 통지 번호(`businessId`)와 잠금 번호(`params.lockedWithdrawalRequestId`) 중 account에서 탈퇴가 확정된 번호를 `withdrawalRequestId`로 쓴다. 보통은 통지 번호를 쓰고, 통지 번호만 잘못됐으면 확정된 잠금 번호를 쓴다. `note`에는 경보 참조·등록 사유와 함께 경보 당시의 잠금 번호를 적는다. 잠금 번호가 null이면 ‘잠금 없음’으로 적는다.
 - 탈퇴 미확정과 기사 중지 미확정 건은 F-ACC-26·F-ACC-25가 수동 대상으로 넘기는 트랜잭션에서 시스템이 만든다. 이 API로는 만들지 않는다.
 - `Idempotency-Key`를 받지 않는다. 같은 탈퇴 요청의 열린 충돌 건은 하나뿐이라(유일 제약) 다시 보내면 그 건을 `ALREADY_OPEN`으로 답하고 `note`는 바꾸지 않는다. 앞선 건이 닫힌 뒤에 다시 등록하면 새 건이다.
 
@@ -3526,6 +3527,20 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632972
 |---|---|---|---|
 | 404 | ACC_WITHDRAWAL_NOT_FOUND | 그 번호의 탈퇴 요청이 없음 | F-ACC-31 E5 |
 | 409 | ACC_WITHDRAWAL_NOT_CONFIRMED | 확정되지 않은 탈퇴 요청. 처리 중 요청은 F-ACC-26의 자동 확인과 탈퇴 미확정 건으로 처리 | F-ACC-31 E5 |
+
+**통지 번호가 확정된 두 사례** · 첫 번째는 통지 번호가 `…2711`이고 잠금 번호가 `…2712`다. 두 번째는 통지 번호가 `…2721`이고 진행 중인 잠금이 없다.
+
+```json
+{"withdrawalRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632711","note":"billing 탈퇴 확정 충돌 경보 BIL-CASE-0193d4e8 잠금 번호 0193d4e7-1da0-7fa4-a501-f4c7b1632712"}
+```
+
+```json
+{"withdrawalRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632721","note":"billing 탈퇴 확정 충돌 경보 BIL-CASE-0193d4e9 잠금 없음"}
+```
+
+배정 담당자는 [API-ACC-72](#api-acc-72)의 `originRequestId`와 경보나 등록 메모의 잠금 번호를 대조한다. 두 사례 모두 [API-ACC-54](#api-acc-54)를 호출하지 않고 건을 열어 둔다(F-ACC-26 시민 탈퇴 결과 재확인 E2).
+
+**통지 번호만 잘못된 사례** · 통지 번호는 `…2700`이고 account에서 확정된 번호는 경보의 잠금 번호인 `…2701`이다. ROOT가 `…2701`로 등록하면 배정 담당자는 `originRequestId`와 잠금 번호가 일치할 때만 [API-ACC-54 예시](#api-acc-54)대로 재전송한다(F-ACC-26 시민 탈퇴 결과 재확인 A1).
 
 ```http
 POST /ops/account/manual-checks HTTP/1.1
