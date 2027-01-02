@@ -105,6 +105,8 @@ curl -X PUT http://127.0.0.1:8000/settings/001 -d '{"mileage": {"status": 500}, 
 
 API는 `ready`(준비 상태 조회), `forecast`, `mileage`, `truck`이다. 값이 객체면 바꿀 때까지 계속 그렇게 답한다. 배열이면 요청마다 하나씩 차례로 쓰고, 다 쓰면 정상으로 답한다. prediction이 다시 시도한 요청도 하나로 센다.
 
+배열은 보낸 뒤 처음 온 요청부터 쓰므로, 노린 회차의 바로 앞 회차가 끝난 뒤에 보낸다. 10:00 회차는 09:57:30에 시작하므로 09:50부터 09:57 사이다. 트럭은 전체 계획과 전체 목표가 같은 배열을 쓴다. 전체 계획은 짝수 시 정각 회차와, 앞 회차가 계획을 받지 못했거나 새 대여소가 생겨 계획을 다시 받아야 하는 회차에 요청한다.
+
 | 항목 | 뜻 |
 |---|---|
 | `status` | HTTP 상태. 없으면 200 |
@@ -119,14 +121,14 @@ API는 `ready`(준비 상태 조회), `forecast`, `mileage`, `truck`이다. 값�
 | 만들 상황 | 설정 |
 |---|---|
 | 첫 시도만 500(TC-PRD-05-B06) | `{"mileage": [{"status": 500}]}` |
-| 한 회차는 두 번 모두 500, 다음 회차는 정상(E05) | `{"truck": [{"status": 500}, {"status": 500}]}` |
+| 전체 계획 회차는 두 번 모두 500, 다음 회차는 정상(E05). 10:00처럼 전체 계획을 요청하는 회차 앞에 보낸다 | `{"truck": [{"status": 500}, {"status": 500}]}` |
 | 08:30은 29초 뒤, 08:40은 두 번 모두 31초 뒤(B05) | `{"mileage": [{"delay": 29}, {"delay": 31}, {"delay": 31}]}` |
 | 묶음 버전 없음(E11) | `{"ready": {"status": 503}}` |
 | 준비 안 됨이지만 묶음 버전은 있음 | `{"ready": {"status": 503, "body": {"reason": null, "missing": ["mileage"], "bundleVersion": "bundle-001-01"}}}` |
 | 묶음 버전이 달라 거절 | `{"truck": {"status": 409, "code": "BUNDLE_MISMATCH"}}` |
 | 형식이 틀린 응답 | `{"forecast": {"body": {"bundleVersion": "other"}}}` |
 | 행 없음, 같은 행 두 번, 음수 금액(E07) | `{"mileage": {"stations": {"<B>": null, "<D>": [{}, {}], "<신규>": {"mileage": {"value": {"rentalMileage": -1}}}}}}` |
-| 목표는 모두 보류하고 재고 기준만(E12). 거치대가 15대 이상인 대여소에서 | `{"truck": [{"hold": {"*": "OPERATIONS_UNAVAILABLE"}, "stations": {"*": {"truckPlan": {"minInventory": 2, "targetInventory": 6, "maxInventory": 15}}}}]}` |
+| 목표는 모두 보류하고 재고 기준만(E12). 10:00처럼 전체 계획을 요청하는 회차 앞에 보낸다. 거치대가 15대 이상인 대여소에서 | `{"truck": [{"hold": {"*": "OPERATIONS_UNAVAILABLE"}, "stations": {"*": {"truckPlan": {"minInventory": 2, "targetInventory": 6, "maxInventory": 15}}}}]}` |
 
 ### 받은 요청 보기
 
