@@ -34,6 +34,7 @@ import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -343,6 +344,12 @@ class CitizenSignupIntegrationTest {
         Files.delete(memberFile(c));
         var corrected = rosterVersion("001", "테스트", BIRTH_DATE, "v2", "request-new", "request-001");
         var ref = corrected.members().getFirst().memberDataRef();
+        var before = migrationState();
+        var omitted = new RegisterMigration.Member("missing-prior", "SYS", "0001", null, ref + "-typo", null);
+        var typo = new RegisterMigration.Member("valid-prior", "SYS", "0001", null, ref + "-typo", "request-001");
+        assertThat(submit("001", batch(corrected, omitted)).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(submit("001", batch(corrected, typo)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(migrationState()).isEqualTo(before);
         var wrong = batch(corrected, new RegisterMigration.Member("other", "SYS", "0001", null, ref, "other-request"));
         assertThat(submit("001", wrong).reason()).isEqualTo("REQUEST_CHANGED");
         var changed = batch(corrected, new RegisterMigration.Member("request-001", "SYS", "0001", null, ref, null));
@@ -501,6 +508,249 @@ class CitizenSignupIntegrationTest {
                         .query(String.class)
                         .list())
                 .containsExactly("EV-ACC-11");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PASS_REQUIRED, false", "NAME_MISMATCH, false", "PASS_REQUIRED, true", "NAME_MISMATCH, true"})
+    @DisplayName("F-ACC-29 E2 API-ACC-62 최초 보류에 기존·새 번호로 잘못된 참조를 보내도 원문 파기 뒤 최초 사유를 보존한다")
+    void wrongReferenceOnInitialHold(String reason, boolean newRequest) throws Exception {
+        boolean pass = "PASS_REQUIRED".equals(reason);
+        if (!pass) signup.execute(request());
+        var c = roster("001", pass ? null : "다른이름", null);
+        var original = submit("001", c);
+        assertThat(original.result()).isEqualTo("HELD");
+        assertThat(original.reason()).isEqualTo(reason);
+        Files.delete(memberFile(c));
+        var before = migrationState();
+        var m = c.members().getFirst();
+        var typo = batch(
+                c,
+                new RegisterMigration.Member(
+                        newRequest ? "R3" : m.accountRequestId(),
+                        "SYS",
+                        m.legacyMemberId(),
+                        null,
+                        m.memberDataRef() + "-typo",
+                        null));
+        var key = registrationKey("001");
+        var error = register.execute(key, typo);
+        assertThat(register.execute(key, typo)).isEqualTo(error);
+        assertKeyConflict(key, c);
+        assertThat(migrationState()).isEqualTo(before);
+        assertThat(submit("001", c)).isEqualTo(original);
+        assertThat(error.outcomes().getFirst().result()).isEqualTo("HELD");
+        assertThat(error.outcomes().getFirst().reason()).isEqualTo("DATA_REF_MISMATCH");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 연결·가입 대기에 새 번호로 참조를 맞바꾸면 두 건 모두 참조 오류이고 중복 접수는 원등록을 가리킨다")
+    void wrongReferenceWithNewRequestIds() throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var a = c.members().getFirst();
+        var b = c.members().getLast();
+        var original = submitBatch("001", c);
+        assertThat(original).extracting(RegisterMigration.Outcome::result).containsExactly("LINKED", "WAITING");
+        assertThat(original.getFirst().userId()).isEqualTo(id);
+        assertThat(original.getLast().firstAcceptedAt()).isNotNull();
+        for (var member : c.members()) Files.delete(memberFile(batch(c, member)));
+        var before = migrationState();
+        var swapped = batch(
+                c,
+                new RegisterMigration.Member("R3", "SYS", a.legacyMemberId(), null, b.memberDataRef(), null),
+                new RegisterMigration.Member("R4", "SYS", b.legacyMemberId(), null, a.memberDataRef(), null));
+        var key = registrationKey("001");
+        var errors = register.execute(key, swapped);
+        assertThat(register.execute(key, swapped)).isEqualTo(errors);
+        assertKeyConflict(key, c);
+        assertThat(migrationState()).isEqualTo(before);
+        assertThat(submitBatch("001", c)).isEqualTo(original);
+
+        var duplicate = batch(
+                c,
+                new RegisterMigration.Member("R5", "SYS", a.legacyMemberId(), null, a.memberDataRef(), null),
+                new RegisterMigration.Member("R6", "SYS", b.legacyMemberId(), null, b.memberDataRef(), null));
+        var aliases = submitBatch("001", duplicate);
+        assertThat(aliases).extracting(RegisterMigration.Outcome::result).containsExactly("LINKED", "WAITING");
+        assertThat(aliases)
+                .extracting(RegisterMigration.Outcome::firstRequestId)
+                .containsExactly(a.accountRequestId(), b.accountRequestId());
+        assertThat(aliases.getFirst().userId()).isEqualTo(id);
+        assertThat(aliases.getLast().firstAcceptedAt())
+                .isEqualTo(original.getLast().firstAcceptedAt());
+        assertThat(submitBatch("001", duplicate)).isEqualTo(aliases);
+        assertThat(errors.outcomes())
+                .extracting(RegisterMigration.Outcome::result)
+                .containsExactly("HELD", "HELD");
+        assertThat(errors.outcomes())
+                .extracting(RegisterMigration.Outcome::reason)
+                .containsExactly("DATA_REF_MISMATCH", "DATA_REF_MISMATCH");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-29 E2 API-ACC-62 참조도 잘못됐지만 다른 원천의 보류 번호를 요청이나 직전 번호로 쓰면 요청 충돌이다")
+    void wrongReferenceWithConflictingIds(boolean intakeEnabled) throws Exception {
+        signup.execute(request());
+        var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var linked = c.members().getFirst();
+        assertThat(submit("001", batch(c, linked)).result()).isEqualTo("LINKED");
+        var held = roster("002", null, null);
+        assertThat(submit("002", held).reason()).isEqualTo("PASS_REQUIRED");
+        String otherId = held.members().getFirst().accountRequestId();
+        String wrongRef = c.members().getLast().memberDataRef();
+        if (!intakeEnabled) environmentForMigration.getPropertySources().remove("migration-intake");
+        var before = migrationState();
+        var reused = new RegisterMigration.Member(otherId, "SYS", linked.legacyMemberId(), null, wrongRef, null);
+        var wrongPrior = new RegisterMigration.Member("R3", "SYS", linked.legacyMemberId(), null, wrongRef, otherId);
+        var results = List.of(submit("001", batch(c, reused)), submit("001", batch(c, wrongPrior)));
+        if (!intakeEnabled) {
+            var fresh = new RegisterMigration.Member(
+                    "R4", "SYS", c.members().getLast().legacyMemberId(), null, linked.memberDataRef(), null);
+            assertThat(submit("001", batch(c, fresh)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        }
+        assertThat(migrationState()).isEqualTo(before);
+        assertThat(results).extracting(RegisterMigration.Outcome::result).containsExactly("HELD", "HELD");
+        assertThat(results)
+                .extracting(RegisterMigration.Outcome::reason)
+                .containsExactly("REQUEST_CHANGED", "REQUEST_CHANGED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SOURCE_UNAVAILABLE", "CHECK_MISMATCH"})
+    @DisplayName("F-ACC-29 E2 API-ACC-62 접수 근거만 있는 일시 보류도 새 번호의 참조 오류로 바꾸지 않는다")
+    void wrongReferenceAfterTemporaryHold(String reason) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var path = memberFile(c);
+        if ("SOURCE_UNAVAILABLE".equals(reason)) Files.delete(path);
+        else Files.writeString(path, Files.readString(path) + " ");
+        assertThat(submit("001", c).reason()).isEqualTo(reason);
+        var before = migrationState();
+        var typo = new RegisterMigration.Member("R2", "SYS", "0001", null, "typo", null);
+        assertThat(submit("001", batch(c, typo)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(migrationState()).isEqualTo(before);
+        assertThat(submit("001", c).reason()).isEqualTo(reason);
+    }
+
+    private void assertKeyConflict(IdempotencyKey key, RegisterMigration.Command changed) {
+        assertThatThrownBy(() -> register.execute(key, changed)).isInstanceOfSatisfying(BusinessException.class, ex -> {
+            assertThat(ex.getErrorCode().getStatus()).isEqualTo(409);
+            assertThat(ex.getErrorCode().name()).isEqualTo("ACC_KEY_CONFLICT");
+        });
+    }
+
+    private List<?> migrationState() {
+        return List.of(
+                jdbc.sql("""
+                        SELECT request_id,source_id,first_result,first_reason,created_at,status,account_id,hold_reason
+                        FROM migration_request ORDER BY request_id
+                        """).query().listOfRows(),
+                jdbc.sql("""
+                        SELECT request_id,source_id,first_result,first_reason,member_ref_hash,rejected_ref_hash
+                        FROM migration_receipt ORDER BY request_id
+                        """).query().listOfRows(),
+                jdbc.sql("SELECT source_id,account_id FROM migration_source ORDER BY source_id")
+                        .query()
+                        .listOfRows(),
+                jdbc.sql("SELECT event_id,event_type FROM outbox_event ORDER BY event_id")
+                        .query()
+                        .listOfRows());
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 전화번호 중복 정정판은 직전 번호와 참조 오류를 구분하고 등록하지 않는다")
+    void duplicateCorrectionReference() throws Exception {
+        signup.execute(request());
+        var first = migrationBatch("001", List.of(PHONE), "다른이름");
+        assertThat(submit("001", first).reason()).isEqualTo("NAME_MISMATCH");
+        String prior = first.members().getFirst().accountRequestId();
+        var c = checkedBatch("001", List.of(PHONE, PHONE), "테스트", "v3", "batch");
+        var member = c.members().getFirst();
+        String source = member.legacyMemberId();
+        String wrong = c.members().getLast().memberDataRef();
+        var before = migrationState();
+        var validRef = new RegisterMigration.Member("same-phone", "SYS", source, null, member.memberDataRef(), prior);
+        assertThat(submit("001", batch(c, validRef)).reason()).isEqualTo("PHONE_DUPLICATE");
+        var omitted = new RegisterMigration.Member("omitted", "SYS", source, null, wrong, null);
+        var changed = new RegisterMigration.Member("changed", "SYS", source, null, wrong, "other");
+        assertThat(submit("001", batch(c, omitted)).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(submit("001", batch(c, changed)).reason()).isEqualTo("REQUEST_CHANGED");
+        var typo = new RegisterMigration.Member("typo", "SYS", source, null, wrong, prior);
+        var held = submit("001", batch(c, typo));
+        assertThat(migrationState()).isEqualTo(before);
+        assertThat(held.result()).isEqualTo("HELD");
+        assertThat(held.reason()).isEqualTo("DATA_REF_MISMATCH");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"R1", "R3"})
+    @DisplayName("F-ACC-29 E2 API-ACC-62 R3 정정도 참조가 틀리면 R4는 오류 근거가 남은 R1만 참조할 수 있다")
+    void repeatedReferenceError(String previous) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        String ref = c.members().getFirst().memberDataRef();
+        var first = new RegisterMigration.Member("R1", "SYS", "0001", null, ref + "-wrong", null);
+        assertThat(submit("001", batch(c, first)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        var before = migrationState();
+        var retry = new RegisterMigration.Member("R3", "SYS", "0001", null, ref + "-again", "R1");
+        assertThat(submit("001", batch(c, retry)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(migrationState()).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT request_id FROM migration_receipt WHERE rejected_ref_hash IS NOT NULL")
+                        .query(String.class)
+                        .list())
+                .containsExactly("R1");
+        var corrected = new RegisterMigration.Member("R4", "SYS", "0001", null, ref, previous);
+        var outcome = submit("001", batch(c, corrected));
+        if ("R3".equals(previous)) {
+            assertThat(outcome.result()).isEqualTo("HELD");
+            assertThat(outcome.reason()).isEqualTo("REQUEST_CHANGED");
+            assertThat(migrationState()).isEqualTo(before);
+        } else {
+            assertThat(outcome.result()).isEqualTo("WAITING");
+            assertThat(jdbc.sql("SELECT previous_request_id FROM migration_request WHERE request_id='R4'")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("R1");
+        }
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 미등록 참조 오류 번호는 본인만 정정에 쓰고 다른 원천에서 재사용하지 못한다")
+    void wrongReferenceWithPriorEvidence() throws Exception {
+        signup.execute(request());
+        var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var a = c.members().getFirst();
+        var b = c.members().getLast();
+        assertThat(submit("001", batch(c, a)).result()).isEqualTo("LINKED");
+        var typo = new RegisterMigration.Member(
+                b.accountRequestId(), "SYS", b.legacyMemberId(), null, a.memberDataRef(), null);
+        assertThat(submit("001", batch(c, typo)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        var before = migrationState();
+        var reused = new RegisterMigration.Member(
+                b.accountRequestId(), "SYS", a.legacyMemberId(), null, b.memberDataRef(), null);
+        var wrongPrior = new RegisterMigration.Member(
+                "R3", "SYS", b.legacyMemberId(), null, a.memberDataRef(), a.accountRequestId());
+        var ownPrior = new RegisterMigration.Member(
+                "R4", "SYS", b.legacyMemberId(), null, a.memberDataRef(), b.accountRequestId());
+        assertThat(submit("001", batch(c, reused)).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(submit("001", batch(c, wrongPrior)).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(submit("001", batch(c, ownPrior)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(migrationState()).isEqualTo(before);
+        var correction = new RegisterMigration.Member(
+                "R5", "SYS", b.legacyMemberId(), null, b.memberDataRef(), b.accountRequestId());
+        assertThat(submit("001", batch(c, correction)).result()).isEqualTo("WAITING");
+        var alias = new RegisterMigration.Member(
+                "R7", "SYS", b.legacyMemberId(), null, b.memberDataRef(), b.accountRequestId());
+        assertThat(submit("001", batch(c, alias)).firstRequestId()).isEqualTo("R5");
+        var after = migrationState();
+        var duplicate = new RegisterMigration.Member(
+                "R6", "SYS", b.legacyMemberId(), null, a.memberDataRef(), b.accountRequestId());
+        assertThat(submit("001", batch(c, duplicate)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        for (String id : List.of("R7", "R8")) {
+            var omitted = new RegisterMigration.Member(id, "SYS", b.legacyMemberId(), null, a.memberDataRef(), null);
+            assertThat(submit("001", batch(c, omitted)).reason()).isEqualTo("REQUEST_CHANGED");
+        }
+        assertThat(submit("001", batch(c, typo)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(migrationState()).isEqualTo(after);
     }
 
     @Test
@@ -1701,6 +1951,9 @@ class CitizenSignupIntegrationTest {
         assertThat(submit("001", c).reason()).isEqualTo("ORG_EXCLUDED");
         var wrong = batch(c, new RegisterMigration.Member("alias", "SYS", "0001", null, "changed", null));
         assertThat(submit("001", wrong).reason()).isEqualTo("DATA_REF_MISMATCH");
+        var wrongOriginal = batch(c, new RegisterMigration.Member("request-001", "SYS", "0001", null, "changed", null));
+        assertThat(submit("001", wrongOriginal).reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(submit("001", c).reason()).isEqualTo("ORG_EXCLUDED");
         var other = roster("002", "테스트", BIRTH_DATE);
         assertThat(submit("002", other).result()).isEqualTo("WAITING");
         var conflict = batch(c, new RegisterMigration.Member("request-002", "SYS", "0001", null, ref, null));
