@@ -2954,7 +2954,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632934
 
 - POST `/ops/account/withdrawals/{withdrawalRequestId}/confirm-replays` · F-ACC-26 시민 탈퇴 결과 재확인(A1 확정 통지 충돌 복구) · R-ACC-09 · D-ACC-47
 - [API-ACC-73](#api-acc-73)으로 등록한 확정 통지 충돌 건의 현재 담당자가 [API-ACC-72](#api-acc-72)의 확정 원본(`subjectAccountId`, `originRequestId`)과 billing 잠금 근거를 대조한다. 회원과 잠금의 탈퇴 요청 번호가 모두 원본과 일치한다고 확인한 때만 호출한다. 잠금 확인(S3)을 다시 실행하거나 탈퇴 확정 자체를 바꾸지 않는다.
-- [billing 경보](../billing/Billing_API명세서.md#ev-com-01)에는 회원 번호가 없다. ROOT의 등록 메모(`note`)에 잠금 번호가 있더라도 경보 당시의 값이다. 메모와 경보만으로 회원과 현재 잠금을 확인할 수 없으면 근거 불명으로 보류한다.
+- 담당자는 billing의 현재 잠금을 직접 조회할 수 없다(Billing D-BIL-40). [billing 경보](../billing/Billing_API명세서.md#ev-com-01)에는 회원 번호가 없고 ROOT의 등록 메모(`note`)에 옮겨 적은 잠금 번호는 경보 당시의 값이다.
+- 현재 잠금을 확인할 경로와 경보 당시의 잠금 번호를 증빙으로 인정할 조건은 Billing과 협의 중이다([기능명세서 5.2](Account_기능명세서.md#acc-open)). 경보나 메모의 번호가 원본과 같아도 합의한 기준으로 현재 잠금을 확인하기 전에는 호출을 보류한다.
 - 이 역할의 코드는 `ACCOUNT_OPERATOR`다(D-ACC-50). 계정은 ROOT가 [API-ACC-65](#api-acc-65)로 발급하고 [API-ACC-66](#api-acc-66)~[70](#api-acc-70)으로 관리한다. Gateway RT-GWY-74가 이 역할을 확인하고, account는 그 탈퇴 요청의 열린 확정 통지 충돌 건(`manual_check`)이 있고 `X-User-ID`가 그 건의 현재 담당자인지 확인한다. 열린 건이 없거나 다른 담당자의 건이면 탈퇴 요청이 있는지도 알리지 않고 404로 답한다.
 - **호출 전 보류** · 같은 회원이라도 잠금 번호가 원본과 다르거나 진행 중인 잠금이 없거나(`lockedWithdrawalRequestId`가 null) 근거가 불명확하면 호출하지 않는다. 배정 담당자가 별도 운영 기록에 수동 확인 건 번호와 개인을 식별할 수 없는 사유만 남긴다. 건은 `OPEN`을 유지한다. 이때는 응답이 없고 account에 새 시도·감사 기록·재전송 이력이 생기지 않으며 이 API를 통한 통지도 없다.
 - **서버 대조 범위** · account는 경로의 확정 원본과 제출한 `userId`를 대조한다. 잠금 번호를 별도로 받지 않고 billing을 호출하거나 `note`·`evidenceRef`에서 번호를 추출하지 않는다. 따라서 다른 잠금이거나 근거가 불명확해도 담당자가 원본과 같은 회원 번호로 잘못 호출하면 `REPLAYED`로 건이 닫힐 수 있다.
