@@ -129,7 +129,7 @@ class ConfirmWithdrawalTest {
     }
 
     @Test
-    @DisplayName("F-BIL-20 E1·D-BIL-40 충돌을 알린 뒤 맞는 확정이 오면 소멸시키고 다시 알리지 않는다")
+    @DisplayName("F-BIL-20 2단계·D-BIL-40·D-BIL-70 충돌을 알린 뒤 맞는 확정이 오면 소멸시키고 충돌 건을 닫으며 다시 알리지 않는다")
     void appliesMatchingConfirmationAfterConflict() {
         fixture.addPass("P1", "U1", "001");
         fixture.addWithdrawalLock("U1", "W2", "PROCESSING");
@@ -139,7 +139,63 @@ class ConfirmWithdrawalTest {
 
         assertThat(passes()).containsExactly("P1=VOID/10:00");
         assertThat(statuses()).containsExactly("W2=CONFIRMED");
-        assertConflict("W1", "W2");
+        assertConflict("W1", "W2", "CLOSED");
+        assertThat(fixture.cases()).containsExactly("W1=CLOSED/11:00 OPENED:SYSTEM,CLOSED:SYSTEM");
+    }
+
+    @Test
+    @DisplayName("F-BIL-20 2단계·D-BIL-70 맞는 확정이 오면 그 회원의 열린 충돌 건을 모두 닫고 다른 회원과 다른 종류의 건은 그대로 둔다")
+    void closesOnlyOwnConflicts() {
+        confirm("W1");
+        confirm("W3");
+        confirmWithdrawal.execute(command("W9", CONFIRMED_AT).userId("U2").build());
+        fixture.addCase("C1", "LATE_SUCCESS", "ORDER", "O1");
+        fixture.addWithdrawalLock("U1", "W2", "PROCESSING");
+
+        confirm("W2");
+
+        assertThat(fixture.texts("SELECT target_id || '=' || status FROM ops_case ORDER BY target_id"))
+                .containsExactly("O1=OPEN", "W1=CLOSED", "W3=CLOSED", "W9=OPEN");
+    }
+
+    @Test
+    @DisplayName("F-BIL-20 E1·D-BIL-40 충돌 건이 열린 채 account 담당자가 다시 보낸 확정도 충돌이면 지금 잠긴 번호로 한 번 더 알린다")
+    void alertsAgainWhenReplayed() {
+        fixture.addPass("P1", "U1", "001");
+        fixture.addWithdrawalLock("U1", "W2", "PROCESSING");
+        confirm("W1");
+        String caseId = fixture.texts("SELECT case_id FROM ops_case").getFirst();
+        cancelWithdrawal.execute("U1", "W2");
+
+        replay("W1", CONFIRMED_AT.plusHours(3));
+        replay("W1", CONFIRMED_AT.plusHours(3));
+        replay("W1", CONFIRMED_AT.plusHours(2));
+        confirm("W1");
+
+        assertThat(alerts())
+                .containsExactly(
+                        caseId + " W1 {\"lockedWithdrawalRequestId\":\"W2\"}",
+                        caseId + ":2026-12-24T13:00:00+09:00 W1 {\"lockedWithdrawalRequestId\":null}");
+        assertThat(fixture.cases()).containsExactly("W1=OPEN OPENED:SYSTEM");
+        assertThat(passes()).containsExactly("P1=ISSUED");
+
+        replay("W1", CONFIRMED_AT.plusHours(4));
+
+        assertThat(alerts()).hasSize(3);
+    }
+
+    @Test
+    @DisplayName("F-BIL-20 E1·D-BIL-40 담당자가 다시 보낸 확정이 진행 중인 잠금과 맞으면 소멸시키고 다시 알리지 않는다")
+    void appliesReplayedConfirmation() {
+        fixture.addPass("P1", "U1", "001");
+        confirm("W1");
+        fixture.addWithdrawalLock("U1", "W1", "PROCESSING");
+
+        replay("W1", CONFIRMED_AT.plusHours(3));
+
+        assertThat(passes()).containsExactly("P1=VOID/10:00");
+        assertThat(fixture.cases()).containsExactly("W1=CLOSED/13:00 OPENED:SYSTEM,CLOSED:SYSTEM");
+        assertThat(alerts()).hasSize(1);
     }
 
     @Test
@@ -157,7 +213,7 @@ class ConfirmWithdrawalTest {
         confirm("W1");
 
         assertThat(passes()).containsExactly("P1=VOID/10:00");
-        assertConflict("W1", null);
+        assertConflict("W1", null, "CLOSED");
     }
 
     @ParameterizedTest
@@ -203,31 +259,55 @@ class ConfirmWithdrawalTest {
     }
 
     @Test
-    @DisplayName("F-BIL-20 E1 이미 다른 요청으로 탈퇴가 확정된 회원의 확정은 처음 결과를 두고 충돌로 남긴다")
+    @DisplayName("F-BIL-20 E1·D-BIL-70 이미 다른 요청으로 탈퇴가 확정된 회원의 확정은 처음 결과를 두고 알림 없이 닫힌 기록만 남긴다")
     void reportsOtherRequestAfterConfirmation() {
         fixture.addWithdrawalLock("U1", "W1", "CONFIRMED");
 
         confirm("W2");
+        replay("W2", CONFIRMED_AT.plusHours(3));
 
         assertThat(statuses()).containsExactly("W1=CONFIRMED");
-        assertConflict("W2", null);
+        assertThat(fixture.cases()).containsExactly("W2=CLOSED/11:00 OPENED:SYSTEM,CLOSED:SYSTEM");
+        assertThat(OutboxEvents.all(jdbc)).isEmpty();
     }
 
     private void confirm(String requestId) {
         clock.moveTo(CONFIRMED_AT.plusHours(1).toZonedDateTime());
-        confirmWithdrawal.execute(command(requestId));
+        confirmWithdrawal.execute(command(requestId, CONFIRMED_AT).build());
     }
 
-    static ConfirmWithdrawalCommand command(String requestId) {
+    /** account 담당자가 다시 보낸 확정. 확정 시각은 처음과 같고 보낸 시각만 다르다. */
+    private void replay(String requestId, OffsetDateTime sentAt) {
+        clock.moveTo(sentAt.toZonedDateTime());
+        confirmWithdrawal.execute(command(requestId, sentAt).build());
+    }
+
+    static ConfirmWithdrawalCommand.ConfirmWithdrawalCommandBuilder command(
+            String requestId, OffsetDateTime occurredAt) {
         return ConfirmWithdrawalCommand.builder()
                 .userId("U1")
                 .withdrawalRequestId(requestId)
                 .confirmedAt(CONFIRMED_AT)
-                .build();
+                .occurredAt(occurredAt);
+    }
+
+    /** 경보마다 원인 번호, 업무 번호, 인자를 차례로 적는다. */
+    private List<String> alerts() {
+        return OutboxEvents.ofType(jdbc, "EV-COM-01").stream()
+                .map(alert -> String.join(
+                        " ",
+                        alert.payload().get("causeId").asString(),
+                        alert.payload().get("businessId").asString(),
+                        alert.payload().get("params").toString()))
+                .toList();
+    }
+
+    private void assertConflict(String confirmedRequestId, @Nullable String lockedRequestId) {
+        assertConflict(confirmedRequestId, lockedRequestId, "OPEN");
     }
 
     /** 확인 건과 경보가 하나씩 있고 둘에 담긴 번호가 같다. */
-    private void assertConflict(String confirmedRequestId, @Nullable String lockedRequestId) {
+    private void assertConflict(String confirmedRequestId, @Nullable String lockedRequestId, String status) {
         String locked = lockedRequestId == null ? "null" : "\"" + lockedRequestId + "\"";
         String detail = "{\"lockedWithdrawalRequestId\":" + locked + "}";
         Map<String, Object> opsCase = fixture.row("SELECT * FROM ops_case");
@@ -238,7 +318,7 @@ class ConfirmWithdrawalTest {
                 .containsEntry("target_id", confirmedRequestId)
                 .containsEntry("tenant_id", null)
                 .containsEntry("user_id", "U1")
-                .containsEntry("status", "OPEN");
+                .containsEntry("status", status);
         assertThat(JSON.readTree(
                         fixture.texts("SELECT detail::text FROM ops_case").getFirst()))
                 .isEqualTo(JSON.readTree(detail));

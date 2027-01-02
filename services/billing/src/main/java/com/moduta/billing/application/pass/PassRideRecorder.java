@@ -62,17 +62,23 @@ public class PassRideRecorder {
         }
     }
 
-    /** 요금 없이 끝난 대여를 사용에서 뺀다. 남은 유효 대여가 없으면 이용권은 사용 전으로 돌아간다(D-BIL-15). */
+    /** 요금 없이 끝난 대여를 사용에서 뺀다. 남은 유효 대여가 없으면 이용권은 사용 전으로 돌아가고(D-BIL-15), 탈퇴한 회원의 것이면 소멸한다. */
     public void recordInvalid(Ride ride, OffsetDateTime now) {
         openUsage(ride, now);
         if (usages.invalidateIfValid(ride.rentRequestId(), ride.rentalId(), ride.startedAt(), now) == 1) {
-            passes.refreshPeriod(ride.passId());
+            refreshPeriodAfterInvalid(ride.passId());
         }
     }
 
     /** 요금 정정으로 요금 없이 끝난 대여를 사용에서 뺀다. 대여는 첫 요금 확정이 이미 남겼다(F-BIL-12 2단계). */
     public void recordInvalid(String rentalId, OffsetDateTime now) {
-        usages.invalidateRideIfValid(rentalId, now).ifPresent(passes::refreshPeriod);
+        usages.invalidateRideIfValid(rentalId, now).ifPresent(this::refreshPeriodAfterInvalid);
+    }
+
+    /** 만료돼 탈퇴 확정 때 그대로 둔 이용권이 다시 유효해질 수 있어 소멸을 다시 본다(D-BIL-64). */
+    private void refreshPeriodAfterInvalid(String passId) {
+        passes.refreshPeriod(passId);
+        passes.voidIfUnexpiredAtWithdrawal(passId);
     }
 
     /** 환불하지 못해 발급으로 돌아간 이용권에 보관한 대여를 유효 사용으로 되살린다(F-BIL-16 E2, F-BIL-19 3단계). */

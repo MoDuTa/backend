@@ -417,6 +417,16 @@ public class BillingTestConfig {
                     .update();
         }
 
+        /** 확인 건마다 대상, 상태, 이력을 차례로 적는다. 닫힌 건은 닫은 한국 시각을 붙인다. */
+        public List<String> cases() {
+            return texts("""
+                    SELECT concat(target_id, '=', status, to_char(closed_at AT TIME ZONE 'Asia/Seoul', '/HH24:MI'), ' ',
+                                  (SELECT string_agg(action || ':' || actor_type, ',' ORDER BY history_id)
+                                   FROM ops_case_history h WHERE h.case_id = c.case_id))
+                    FROM ops_case c ORDER BY target_id
+                    """);
+        }
+
         public Map<String, Object> row(String sql) {
             return jdbc.sql(sql).query().singleRow();
         }

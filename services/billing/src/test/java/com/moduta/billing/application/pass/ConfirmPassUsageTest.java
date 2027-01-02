@@ -129,7 +129,7 @@ class ConfirmPassUsageTest {
     }
 
     @Test
-    @DisplayName("F-BIL-16·D-BIL-18 이미 환불된 이용권의 대여 확정은 되살리지 않고 기록으로만 한 번 남긴다")
+    @DisplayName("F-BIL-16 E2·D-BIL-18·D-BIL-70 이미 환불된 이용권의 대여 확정은 되살리지 않고 기록으로만 한 번 남긴다")
     void recordsAfterRefund() {
         fixture.addPass("P1", "U1", "001", "REFUNDED", null, START.minusDays(1));
 
@@ -142,6 +142,7 @@ class ConfirmPassUsageTest {
                 .containsEntry("target_type", "PASS_USAGE")
                 .containsEntry("target_id", "001-RQ1")
                 .containsEntry("user_id", "U1");
+        assertThat(fixture.cases()).containsExactly("001-RQ1=CLOSED/09:00 OPENED:SYSTEM,CLOSED:SYSTEM");
         assertThat(fixture.row("SELECT * FROM pass"))
                 .containsEntry("status", "REFUNDED")
                 .containsEntry("valid_use_count", 0);
