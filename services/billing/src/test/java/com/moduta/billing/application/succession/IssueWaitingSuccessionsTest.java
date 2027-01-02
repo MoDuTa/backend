@@ -242,6 +242,7 @@ class IssueWaitingSuccessionsTest {
                 .userId("U1")
                 .withdrawalRequestId("W1")
                 .confirmedAt(FREED_AT.minusMinutes(1))
+                .occurredAt(FREED_AT.minusMinutes(1))
                 .build());
         issueWaitingSuccessions.execute();
 

@@ -432,6 +432,7 @@ class SuccessionConcurrencyTest {
                 .userId("U1")
                 .withdrawalRequestId("W1")
                 .confirmedAt(START.plusHours(1))
+                .occurredAt(START.plusHours(1))
                 .build());
         return true;
     }

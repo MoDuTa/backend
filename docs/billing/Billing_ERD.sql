@@ -45,10 +45,10 @@ CREATE TABLE withdrawal_lock (
 COMMENT ON TABLE withdrawal_lock IS '탈퇴 요청 한 건에 대한 청구 쪽 잠금과 결과';
 COMMENT ON COLUMN withdrawal_lock.user_id IS '회원 번호 [F-BIL-01·02·04·06·10·11·13·20·23]';
 COMMENT ON COLUMN withdrawal_lock.withdrawal_request_id IS '탈퇴 요청 번호. account가 발급 [F-BIL-13·20·23]';
-COMMENT ON COLUMN withdrawal_lock.status IS '진행 상태 [F-BIL-01·02·04·06·10·11·13·20·23]';
+COMMENT ON COLUMN withdrawal_lock.status IS '진행 상태 [F-BIL-01·02·04·06·10~13·17·20·23]';
 COMMENT ON COLUMN withdrawal_lock.accepted_at IS 'account가 탈퇴를 접수한 시각. 취소가 잠금보다 먼저 온 행은 NULL [F-BIL-13]';
 COMMENT ON COLUMN withdrawal_lock.remaining_pass_count IS '잠금 때 돌려준 남은 이용권 수(D-BIL-14) [F-BIL-13]';
-COMMENT ON COLUMN withdrawal_lock.closed_at IS '취소·확정·교체된 시각 [F-BIL-13·20]';
+COMMENT ON COLUMN withdrawal_lock.closed_at IS '취소·확정·교체된 시각 [F-BIL-12·13·17·20]';
 COMMENT ON COLUMN withdrawal_lock.created_at IS '생성 시각';
 COMMENT ON COLUMN withdrawal_lock.updated_at IS '최종 변경 시각';
 
@@ -157,8 +157,8 @@ COMMENT ON COLUMN pass.started_at IS '유효기간 시작 시각. 첫 유효 대
 COMMENT ON COLUMN pass.expires_at IS '만료 시각. started_at + valid_days × 24시간. 사용 전이면 NULL [F-BIL-01~04·10·11·13·16~20·22·23]';
 COMMENT ON COLUMN pass.is_expiry_fixed IS '이미 쓰기 시작한 승계 이용권이라 원래 시작·만료 시각을 그대로 두는지(D-BIL-30) [F-BIL-16·17·19·23]';
 COMMENT ON COLUMN pass.valid_use_count IS '유효 대여 횟수. pass_usage의 사용 확정 건수 [F-BIL-03·04·12·16·17·19]';
-COMMENT ON COLUMN pass.status IS '저장 상태. 만료·사용 불가 같은 화면 상태는 조회할 때 계산(R-BIL-03) [F-BIL-01~04·10·11·13·18~23]';
-COMMENT ON COLUMN pass.ended_at IS '환불 또는 소멸로 효력이 끝난 시각 [F-BIL-19·20]';
+COMMENT ON COLUMN pass.status IS '저장 상태. 만료·사용 불가 같은 화면 상태는 조회할 때 계산(R-BIL-03) [F-BIL-01~04·10~13·17~23]';
+COMMENT ON COLUMN pass.ended_at IS '환불 또는 소멸로 효력이 끝난 시각 [F-BIL-12·17·19·20]';
 COMMENT ON COLUMN pass.created_at IS '생성 시각';
 COMMENT ON COLUMN pass.updated_at IS '최종 변경 시각';
 
@@ -589,14 +589,14 @@ COMMENT ON COLUMN ops_case.target_id IS '대상 번호. 종류마다 한 건만 
 COMMENT ON COLUMN ops_case.tenant_id IS '지자체 번호. 회원 단위 건은 NULL [F-BIL-21]';
 COMMENT ON COLUMN ops_case.user_id IS '관련 회원 번호 [F-BIL-21]';
 COMMENT ON COLUMN ops_case.detail IS '받은 값과 저장한 값의 차이처럼 확인에 필요한 내용 [F-BIL-12·17~20]';
-COMMENT ON COLUMN ops_case.status IS '열림 / 닫힘 [F-BIL-21]';
+COMMENT ON COLUMN ops_case.status IS '열림 / 닫힘 [F-BIL-12·16·17·19~21]';
 COMMENT ON COLUMN ops_case.assignee_id IS '현재 담당 계정 번호. 배정 대기면 NULL [F-BIL-21]';
 COMMENT ON COLUMN ops_case.assignee_version IS '배정 당시의 계정 상태 버전 [F-BIL-21]';
 COMMENT ON COLUMN ops_case.assign_seq IS '배정 변경 순서. 배정·해제·재배정마다 1씩 올림. EV-BIL-03에 담음 [F-BIL-21]';
 COMMENT ON COLUMN ops_case.assigned_by IS '배정한 중앙 MASTER의 계정 번호 [F-BIL-21]';
 COMMENT ON COLUMN ops_case.assigned_at IS '배정한 시각 [F-BIL-21]';
 COMMENT ON COLUMN ops_case.opened_at IS '연 시각 [F-BIL-21]';
-COMMENT ON COLUMN ops_case.closed_at IS '닫은 시각 [F-BIL-19·21]';
+COMMENT ON COLUMN ops_case.closed_at IS '닫은 시각 [F-BIL-12·16·17·19~21]';
 COMMENT ON COLUMN ops_case.created_at IS '생성 시각';
 COMMENT ON COLUMN ops_case.updated_at IS '최종 변경 시각';
 
@@ -1116,7 +1116,7 @@ ALTER TABLE diff_refund
 
 -- ops_case
 ALTER TABLE ops_case
-    ADD CONSTRAINT uq_case_target UNIQUE (case_type, target_type, target_id);  -- 같은 일로 건과 경보가 두 번 생기지 않음. 같은 정정·같은 확정이 다시 와도 한 건
+    ADD CONSTRAINT uq_case_target UNIQUE (case_type, target_type, target_id);  -- 같은 일로 건과 경보가 두 번 생기지 않음. 같은 정정·같은 확정이 다시 와도 한 건. 다시 온 탈퇴 확정의 재경보는 ERD 3.16을 따름
 ALTER TABLE ops_case
     ADD CONSTRAINT ck_case_tenant CHECK (
         tenant_id IS NULL OR tenant_id ~ '^[0-9]{3}$'

@@ -16,4 +16,7 @@ public class ConfirmWithdrawalCommand {
 
     /** account가 탈퇴를 확정한 시각. 다시 보내도 처음 값이다 */
     private final OffsetDateTime confirmedAt;
+
+    /** 이벤트의 발생 시각. 자동 재전송은 처음 값이고, account 담당자가 다시 보내면 보낸 시각이다(D-BIL-40) */
+    private final OffsetDateTime occurredAt;
 }

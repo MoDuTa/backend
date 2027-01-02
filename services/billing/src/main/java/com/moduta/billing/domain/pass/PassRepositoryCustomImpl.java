@@ -78,6 +78,17 @@ class PassRepositoryCustomImpl implements PassRepositoryCustom {
     }
 
     @Override
+    public void voidIfUnexpiredAtWithdrawal(String passId) {
+        jdbc.sql("""
+                UPDATE pass p SET status = 'VOID', ended_at = w.closed_at
+                FROM withdrawal_lock w
+                WHERE p.pass_id = :passId AND p.status = 'ISSUED'
+                  AND w.user_id = p.user_id AND w.status = 'CONFIRMED'
+                  AND (p.expires_at IS NULL OR p.expires_at > w.closed_at)
+                """).param("passId", passId).update();
+    }
+
+    @Override
     public int startRefundIfIssued(String passId) {
         return jdbc.sql("UPDATE pass SET status = 'REFUNDING' WHERE pass_id = :passId AND status = 'ISSUED'")
                 .param("passId", passId)

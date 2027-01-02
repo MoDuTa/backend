@@ -490,6 +490,7 @@ class PurchasePassTest {
                 .userId("U1")
                 .withdrawalRequestId("W1")
                 .confirmedAt(START)
+                .occurredAt(START)
                 .build());
     }
 
