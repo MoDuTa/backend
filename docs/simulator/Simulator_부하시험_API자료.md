@@ -31,7 +31,7 @@
 | `Authorization` | 로그인이 필요한 모든 요청(`/me`, `/ops`) | `Bearer <access-token>` |
 | `X-Tenant-ID` | 지역 서비스로 가는 요청: `/me/rental/**`, `/prediction/**`, `/ops/prediction/**`, `/station/**` | 서울 `001`, 대전 `002`. 앞의 0을 지킨 문자열 |
 | `Idempotency-Key` | API-BIL-02 이용권 구매 | 요청 고유값. 만드는 방법은 6장 |
-| `Content-Type` | 본문이 있는 요청 | `application/json` |
+| `Content-Type` | 본문이 있는 요청 | `application/json`. 키 파일을 올리는 API-SIM-01만 `multipart/form-data` |
 
 - 중앙 서비스로 가는 요청(`/account`, `/me/simulator`, `/ops/simulator`, `/me/billing`, `/me/payment`, `/me/rental-history`)에는 `X-Tenant-ID`가 필요 없습니다.
 - 지역 서비스로 가는 요청에 `X-Tenant-ID`가 없으면 400 `GWY_TENANT_ID_INVALID`입니다.
@@ -67,7 +67,7 @@ Content-Type: application/json
 | 로그인 | IP마다 1분 30회, IP와 아이디마다 1분 5회. 카운터를 확인할 수 없으면 503 | 1분 25개로 보냄 |
 | 대여 사전 조회 | 이용자마다 1분 10회. 지자체가 틀린 요청도 셈 | 30초마다 한 번이면 1분 2회 |
 | WAF | IP마다의 요청 수 제한 | 1/19~20 부하 시험 시간에는 전용 부하 발생기의 고정 공인 IP를 집계에서 뺌(12/28 합의). 아래 참고 |
-| Gateway 응답 대기 | 결제 승인 15초, 나머지 10초. 넘으면 504 | k6의 제한 시간은 이보다 길게 둠. 20초(제안) |
+| Gateway 응답 대기 | 결제 승인 15초, 준비 때 쓰는 API-SIM-01 60초(안), 나머지 10초. 넘으면 504 | k6의 제한 시간은 이보다 길게 둠. 20초(제안). API-SIM-01은 k6로 부르지 않으며, 70초(제안)로 따로 둠 |
 
 한도를 넘으면 429 `GWY_RATE_LIMITED`와 `Retry-After`(초)를 줍니다.
 
@@ -116,6 +116,8 @@ Content-Type: application/json
 | 자전거 | 50대(서울 25, 대전 25) | 대여소에 잠긴 채 놓이고 첫 거치 스캔을 마침 | CSV와 키는 환우. 첫 거치 스캔에 필요한 배송기사 계정, 소속 센터 배정, 재배치 출발 시간은 준비할 사람이 정해지지 않음(9장). 나머지는 규성 |
 | 예측 | 두 지역 | 최근 갱신이 성공함 | 규성 |
 
+**준비하는 순서**: 아직 활성화하지 않은 지자체이면 첫 거치(3.3) → 활성화 → 이용권 구매(3.2) 순서로 합니다. 활성화 점검은 대여할 수 있는 자전거를 요구하고(Tenant R-TNT-02), 이용권은 활성화한 뒤에만 살 수 있습니다(API-BIL-02의 409 `BIL_TENANT_NOT_PURCHASABLE`). 첫 거치는 준비 상태에서도 할 수 있습니다(Tenant D-TNT-27). 이미 활성인 지자체이면 순서와 관계없습니다.
+
 계정 정보는 Vault로 전달합니다. #307의 철거 검증용 계정은 위 350개에 들어 있지 않습니다.
 
 ### 3.2 이용권
@@ -128,11 +130,19 @@ Content-Type: application/json
 
 | 순서 | 할 일 | API |
 |---:|---|---|
-| 1 | 단말 키를 적재하고 지자체별 서버 키를 넣음 | [API-SIM-01](Simulator_API명세서.md#api-sim-01), [API-SIM-02](Simulator_API명세서.md#api-sim-02) |
+| 1 | 단말 키를 적재하고 지자체별 서버 키를 넣음. 단말 키는 JSON이 아니라 파일로 올리고 응답을 60초(안)까지 기다림(2.1, 2.3) | [API-SIM-01](Simulator_API명세서.md#api-sim-01), [API-SIM-02](Simulator_API명세서.md#api-sim-02) |
 | 2 | 자전거를 놓을 대여소에 비콘이 있는지 확인함. 비콘이 없는 대여소에서는 잠가도 반납되지 않음(`usageStatus` = `TEMP_LOCKED`) | [API-SIM-08](Simulator_API명세서.md#api-sim-08) GET `/ops/simulator/beacons?stationId=…`. `status`가 `INSTALLED`이고 `anomalies`가 빈 배열인 비콘이 하나 이상 있음 |
 | 3 | 가상 자전거를 대여소에 놓음 | [API-SIM-03](Simulator_API명세서.md#api-sim-03) 또는 [API-SIM-04](Simulator_API명세서.md#api-sim-04) |
 | 4 | 배송기사 계정으로 첫 거치 스캔을 함. 놓기만 하면 rental에서 미배치라 대여할 수 없음. 스캔 응답이 200이어도 `status`가 `CONFIRMED`일 때만 성공임 | #327의 스크립트. 업무 시작 조건과 순서는 [Simulator 기능명세서](Simulator_기능명세서.md)의 F-SIM-02 P1 |
 | 5 | 놓인 대여소와 잠금 상태를 확인하고 k6에 넘길 목록을 만듦 | [API-SIM-07](Simulator_API명세서.md#api-sim-07) GET `/ops/simulator/devices?tenantId=001&size=200`. `page.nextCursor`가 null이 아니면 `cursor`에 넣어 이어서 받음 |
+
+**4번에 쓸 배송기사 계정**은 지자체마다 스크립트 전용으로 하나씩 아래 순서로 준비합니다. 다른 업무에 쓰는 계정이면 스크립트가 업무를 끝낼 때 그 계정에 남은 예정 작업이 해제됩니다([API-FOP-21](../field-ops/FieldOps_API명세서.md#api-fop-21)).
+
+1. [API-ACC-33](../account/Account_API명세서.md#api-acc-33)으로 발급합니다.
+2. 임시 비밀번호가 만료되기 전에 [API-ACC-10](../account/Account_API명세서.md#api-acc-10)으로 로그인하고 [API-ACC-20](../account/Account_API명세서.md#api-acc-20)으로 최초 비밀번호를 바꿉니다. 새 비밀번호로 로그인해 `sessionType`이 `NORMAL`인지 확인합니다. 바꾸지 않으면 업무 시작이 403 `GWY_PASSWORD_CHANGE_REQUIRED`로 거절되고 스크립트도 멈춥니다.
+3. 발급한 지자체 번호(`tenantId`)와 `driverId`를 센터를 배정할 사람에게 알립니다.
+4. [API-FOP-05](../field-ops/FieldOps_API명세서.md#api-fop-05) 기사 목록에 그 기사가 있는지 확인한 뒤 [API-FOP-06](../field-ops/FieldOps_API명세서.md#api-fop-06)으로 센터를 배정합니다. 발급한 직후에는 field-ops에 아직 반영되지 않아 404 `FOP_DRIVER_NOT_FOUND`일 수 있습니다.
+5. [API-FOP-42](../field-ops/FieldOps_API명세서.md#api-fop-42)로 재배치 출발 시간을 저장합니다.
 
 k6에 넘길 목록은 이용자 한 명에 자전거 한 대를 고정한 것입니다. 이용자끼리 자전거가 겹치면 대여 시험에 409가 섞입니다.
 
@@ -405,7 +415,7 @@ Authorization: Bearer <시민 토큰>
 | API-RNT-01 | `result` = `ISSUED` | `STATUS_CHECK`(200), `RNT_RETURN_PROCESSING`, `RNT_SLOT_*`, `RNT_BIKE_*`, `RNT_FEE_PENDING`, `RNT_UNPAID_EXISTS`, `RNT_PASS_*`, `RNT_TENANT_NOT_RENTABLE`, `RNT_POLICY_NOT_READY` 등 409 | — |
 | API-SIM-12 | 후보가 하나 이상 | — | 빈 배열(단말이 연결되지 않음) |
 | API-SIM-13 | `result` = `OK` | — | `NO_RESPONSE` |
-| API-RNT-03 | `PERMIT_ISSUED`. `CONFIRMED`도 정상이며 5번을 건너뜀 | `RNT_BIKE_TAKEN`, `RNT_RETURN_PROCESSING`, `RNT_TICKET_EXPIRED`, `RNT_ATTEMPT_CLOSED`, `RNT_UNAUTHORIZED_OPEN`과 자격 관련 409 | — |
+| API-RNT-03 | `PERMIT_ISSUED`. `CONFIRMED`도 정상이며, 허가값이 없으므로 5번과 6번을 건너뛰고 7번으로 감 | `RNT_BIKE_TAKEN`, `RNT_RETURN_PROCESSING`, `RNT_TICKET_EXPIRED`, `RNT_ATTEMPT_CLOSED`, `RNT_UNAUTHORIZED_OPEN`과 자격 관련 409 | — |
 | API-SIM-14 | `result` = `OK` | — | `REJECTED`, `NOT_EXECUTED`, `NO_RESPONSE` |
 | API-RNT-04 | `results[0].result` = `ACCEPTED` | — | `DISCARDED`, `DEFERRED` |
 | API-RNT-06 | `CONFIRMED`. `PENDING_UNLOCK`은 다시 확인 | — | `data: null`, `FAILED` |
@@ -423,7 +433,7 @@ API-RNT-01과 API-RNT-03은 처리하는 동안 중앙 rental과 billing을 부�
 |---|---|
 | 1~3번 | 이번 흐름을 그만두고 다음 30초에 1번부터 다시 합니다. 아직 자전거와 자리를 잡지 않았습니다 |
 | 4번. 409나 503 `RNT_DEPENDENCY_UNAVAILABLE` | 10번이 null인지 확인하고 다음 흐름을 시작합니다. 자리를 잡았더라도 서버가 스스로 풉니다 |
-| 4번. 시간 초과나 그 밖의 5xx | 같은 본문으로 4번을 한 번 더 부릅니다. 이미 처리됐으면 같은 허가값을 다시 줍니다. 받은 허가값으로 5번을 이어 갑니다 |
+| 4번. 시간 초과나 그 밖의 5xx | 같은 본문으로 4번을 한 번 더 부릅니다. 이미 처리됐으면 같은 허가값을 다시 줍니다. 받은 허가값으로 5번을 이어 갑니다. `CONFIRMED`이면 7번으로 갑니다 |
 | 5번. `NOT_EXECUTED` | 응답의 `notExecutedProof`를 6번에 `kind` = `NOT_EXECUTED_PROOF`로 보냅니다. 대여가 실패로 끝나고 자리가 풀립니다. 10번이 null이면 다음 흐름을 시작합니다 |
 | 5번. 시간 초과, 5xx, `REJECTED`, `NO_RESPONSE` | 7번을 확인합니다. `CONFIRMED`이면 열린 것이므로 8~10번으로 반납합니다. 10초 안에 바뀌지 않으면 그 VU를 멈춥니다 |
 | 6번. 시간 초과, 5xx, `DEFERRED` | 7번으로 넘어갑니다. 가상 단말도 같은 사건을 rental에 따로 보냅니다. `DEFERRED`는 중앙 rental이 답하지 않아 대여 확정을 미뤘다는 뜻이라 7번이 늦게 바뀔 수 있습니다 |
@@ -444,7 +454,7 @@ API-RNT-01과 API-RNT-03은 처리하는 동안 중앙 rental과 billing을 부�
 | API-RNT-06이 `FAILED`이거나 API-RNT-09가 null인데 자리가 남음 | 끝난 지 1분이 지난 뒤 사전 조회를 한 번 부름. 거절되지만 rental이 자리 해제를 다시 보냄. 잠시 뒤 API-RNT-23이 null인지 확인 |
 | API-RNT-09의 `usageStatus`가 `TEMP_LOCKED` | 반납 불가로 판정된 대여. 대여소에 비콘이 있는지(3.3의 2번) 먼저 보고 규성에게 알림 |
 
-정리할 때 반납한 대여도 8.2의 측정에 들어갑니다. 반납 시간은 잠금 결과를 받은 때부터 재므로 늦게 잠근 것은 결과에 영향을 주지 않습니다.
+**정리를 시작한 시각을 적어 둡니다.** 정리하며 반납한 대여는 부하가 없을 때 처리돼 P99를 실제보다 좋게 만듭니다. 8.2는 이 시각(`cleanup_from`) 뒤에 잠금 결과를 받은 대여를 P99에서 빼고 건수를 따로 셉니다.
 
 ## 5. 같은 자전거에 동시에 승인 요청하기
 
@@ -652,9 +662,10 @@ psql "$NOTIFICATION_DB" --csv -v from_at='2027-01-19 14:00+09' -f notice.sql > n
 
 ### 8.2 P99와 반납 누락
 
-시험 DB가 아닌 빈 PostgreSQL에서 실행합니다.
+시험 DB가 아닌 빈 PostgreSQL에서 실행합니다. `cleanup_from`은 4.5의 정리를 시작한 시각입니다.
 
 ```sql
+\set cleanup_from '2027-01-19 14:15+09'
 CREATE TEMP TABLE target_rental (
     tenant_id text, rental_id text PRIMARY KEY, status text, end_reason text,
     lock_received_at timestamptz, is_reoccupied boolean);
@@ -672,6 +683,7 @@ WITH judged AS (
                WHEN n.inbox_received_at IS NULL THEN '3 알림함 미저장'
                WHEN n.lock_received_at IS NULL AND t.is_reoccupied THEN '4 측정 제외(자리 다시 잡기)'
                WHEN n.lock_received_at IS NULL THEN '5 측정 시작 시각 누락'
+               WHEN n.lock_received_at >= :'cleanup_from' THEN '7 정리하며 반납'
                ELSE '6 측정'
            END AS category,
            n.inbox_received_at - n.lock_received_at AS delay
@@ -694,6 +706,7 @@ ORDER BY category;
 | 4 측정 제외 | 중앙 rental에 자리를 다시 잡아 달라고 한 대여. 처음 받은 시각을 알 수 없어 뺌(Rent NF-RNT-11) | 건수만 적음 |
 | 5 측정 시작 시각 누락 | 이유 없이 시각이 빔. 처리 방법은 #309에서 정하는 중 | 0건 |
 | 6 측정 | P99를 계산한 대여 | P99 10초 이내 |
+| 7 정리하며 반납 | 본 측정이 끝난 뒤 4.5에서 반납한 대여. 부하가 없을 때라 P99에서 뺌 | 건수만 적음. k6가 멈춘 VU 수와 맞춰 봄 |
 
 - 4.5의 정리를 끝내고 마지막 잠금 뒤 2분(제안) 기다렸다가 뽑습니다. 단말이 보내지 못한 잠금 결과를 1분마다 다시 보내기 때문입니다.
 - k6가 `CONFIRMED`를 받은 대여 수와 `target_rental`의 행 수를 비교합니다. DB가 더 많으면 k6가 응답을 받지 못한 대여이고, 더 적으면 측정 시간이 잘못됐거나 대여가 사라진 것입니다.
@@ -701,7 +714,7 @@ ORDER BY category;
 
 ### 8.3 중복 대여
 
-지역마다 실행합니다. 같은 자전거나 같은 이용자의 대여 시간이 겹친 수이며, 0이어야 합니다. 5장을 실행한 뒤에도 그 시간으로 한 번 더 봅니다.
+지역마다 실행합니다. 같은 자전거나 같은 이용자의 대여 시간이 겹친 수이며, 0이어야 합니다. 둘 중 하나만 이 시간에 시작했어도 셉니다. 5장을 실행한 뒤에도 그 시간으로 한 번 더 봅니다.
 
 ```sql
 SELECT count(*) AS overlapped
@@ -711,8 +724,8 @@ JOIN :"schema".rental b
  AND (a.bike_no = b.bike_no OR a.user_id = b.user_id)
  AND a.started_at < COALESCE(b.ended_at, 'infinity')
  AND b.started_at < COALESCE(a.ended_at, 'infinity')
-WHERE a.started_at >= :'from_at' AND a.started_at < :'to_at'
-  AND b.started_at >= :'from_at' AND b.started_at < :'to_at';
+WHERE (a.started_at >= :'from_at' AND a.started_at < :'to_at')
+   OR (b.started_at >= :'from_at' AND b.started_at < :'to_at');
 ```
 
 0이 아니면 두 대여의 시각을 직접 봅니다. 몇 초만 겹치고 앞 대여의 반납이 뒤 대여의 승인보다 먼저 확정됐다면 시각 오차입니다.
@@ -760,7 +773,7 @@ GROUP BY result;
 
 | 정할 것 | 추천안 | 정할 사람 |
 |---|---|---|
-| 첫 거치 스캔(3.3의 4번)에 필요한 지역별 배송기사 계정, 소속 센터 배정, 재배치 출발 시간을 준비할 사람. **1/7 전에 정함** | 계정은 한일([API-ACC-33](../account/Account_API명세서.md#api-acc-33)), 센터 배정과 출발 시간은 예림([API-FOP-06](../field-ops/FieldOps_API명세서.md#api-fop-06), [API-FOP-42](../field-ops/FieldOps_API명세서.md#api-fop-42)). 셋 중 하나라도 없으면 업무를 시작할 수 없어 자전거 50대를 대여할 수 없음 | 한일, 예림, 규성 |
+| 첫 거치 스캔(3.3의 4번)에 필요한 지역별 배송기사 계정(최초 비밀번호 변경까지), 소속 센터 배정, 재배치 출발 시간을 준비할 사람. **1/7 전에 정함** | 계정은 한일([API-ACC-33](../account/Account_API명세서.md#api-acc-33)), 센터 배정과 출발 시간은 예림([API-FOP-06](../field-ops/FieldOps_API명세서.md#api-fop-06), [API-FOP-42](../field-ops/FieldOps_API명세서.md#api-fop-42)). 셋 중 하나라도 없으면 업무를 시작할 수 없어 자전거 50대를 대여할 수 없음 | 한일, 예림, 규성 |
 | 계정과 ROOT 토큰을 k6에 넣는 방법 | Vault에서 실행 환경에만 넣고 파일로 남기지 않음 | 한일, 유성 |
 | 시험 시간에 AI 서버를 켜 둘 수 있는지 | 시험하는 날 켜 둠. 계속 켤 수 없으면 시험 직전에 켜서 갱신을 한 번 성공시키고 다음 짝수 시 정각 전에 시험을 마침. 재고 기준이 없으면 모든 대여소가 `UNAVAILABLE`이라 시험할 수 없음(3.4) | 규성, 유성, AI팀 |
 | AI 서버의 호출 기록을 받는 방법(7장) | 시험 시간의 `requestId`, 지자체, 받은 시각만 뽑아 받음 | 규성, AI팀 |
