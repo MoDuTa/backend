@@ -744,7 +744,11 @@ COMMENT ON COLUMN tenant_followup.latest_no IS '예약 포함 최신 번호';
 COMMENT ON COLUMN tenant_followup.is_ready_confirmed IS '준비 전환 확인';
 COMMENT ON COLUMN tenant_followup.ended_at IS '실제 종료 시각';
 COMMENT ON COLUMN tenant_followup.service_opened_at IS '서비스 개시 시각. 첫 활성 적용 확정(EV-TNT-02)의 적용 시각을 한 번만 기록. 이관 첫 로그인 허용과 회원별 보관 만료(개시 + 1년 또는 3년)의 기준';
-COMMENT ON COLUMN tenant_followup.pending_work IS '미처리 후속 업무 참조';
+-- F-ACC-23 지자체 상태 변경 반영(D-ACC-90). 키별 자료형과 복구 조건은 Account ERD 3.12를 따른다.
+-- 등록 대기에는 masterAccountId·changedAt·eventId·topic·payload를 보존한다. 구버전의 reconfirmedAt은 통지 보존 시 지운다.
+-- 준비 확인(ready)이나 종료 처리(closing)로 교체하면 attempts는 0부터 센다. 종료 재시도 10회 뒤에도 계정이 남으면 alerted를 기록한다.
+-- 수동 요청 소비 시 대상 종료 번호(manualRetryNo)만 지운다. 요청 순번(manualRevision)은 종료 마감까지 유지한다.
+COMMENT ON COLUMN tenant_followup.pending_work IS 'EV-ACC-07 보존·준비 확인·종료 재처리 중 하나. 완료 시 NULL (Account ERD 3.12, D-ACC-90)';
 COMMENT ON COLUMN tenant_followup.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_followup.updated_at IS '최종 변경 시각';
 
