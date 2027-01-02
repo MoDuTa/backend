@@ -14,8 +14,10 @@ import org.springframework.stereotype.*;
 public class RecheckWithdrawals {
     private final WithdrawalAttempts attempts;
     private final WithdrawalCheck check;
+    private final WithdrawalResultReplays replays;
 
     public void execute() {
         for (String id : attempts.due()) check.retry(id);
+        replays.replayDue();
     }
 }

@@ -76,6 +76,15 @@ erDiagram
         varchar withdrawal_id FK
     }
     withdrawal_request ||..o{ withdrawal_replay : "재전송"
+    withdrawal_result_replay {
+        varchar withdrawal_id PK,FK
+    }
+    withdrawal_request ||--o| withdrawal_result_replay : "자동 재전송 원본"
+    withdrawal_replay_region {
+        varchar withdrawal_id PK,FK
+        varchar tenant_id PK
+    }
+    withdrawal_result_replay ||--o{ withdrawal_replay_region : "최초 지역별 참조"
     driver_stop_request {
         varchar stop_id PK
         varchar tenant_id FK
@@ -250,6 +259,8 @@ erDiagram
 | account | login_session | 0..1 | 1 | 식별 | `account_id` → `account_id` | 현재세션 |
 | account | withdrawal_request | 0..N | 1 | 비식별 | `account_id` → `account_id` | 탈퇴 |
 | withdrawal_request | withdrawal_replay | 0..N | 1 | 비식별 | `withdrawal_id` → `withdrawal_id` | 재전송 |
+| withdrawal_request | withdrawal_result_replay | 0..1 | 1 | 식별 | `withdrawal_id` → `withdrawal_id` | 자동 재전송 원본 |
+| withdrawal_result_replay | withdrawal_replay_region | 0..N | 1 | 식별 | `withdrawal_id` → `withdrawal_id` | 최초 지역별 참조 |
 | account | driver_stop_request | 0..N | 1 | 비식별 | `tenant_id,driver_id` → `tenant_id,account_id` | 현장계정 |
 | migration_agency | migration_check | 0..N | 1 | 비식별 | `tenant_id,legacy_org_id` → `tenant_id,legacy_org_id` | 기한적용 |
 | account | migration_source | 0..N | 0..1 | 비식별 | `account_id` → `account_id` | 연결 |
@@ -296,6 +307,8 @@ erDiagram
 | `login_session` | 현재 세션 | 세션 | central_account | 계정당 최대 한 개 |
 | `withdrawal_request` | 시민의 탈퇴 시도 | 탈퇴요청 | central_account | 시도 누계 |
 | `withdrawal_replay` | 충돌 복구 근거 | 탈퇴요청 | central_account | 재발송 건수 |
+| `withdrawal_result_replay` | 탈퇴 결과 자동 재전송 원본과 진행 회차 | 탈퇴요청 | central_account | 저장을 켠 뒤 완료된 요청별 한 건 |
+| `withdrawal_replay_region` | 탈퇴 확정의 최초 지역별 대상 | 탈퇴요청 | central_account | 확정 요청별 대상 지역 수 |
 | `driver_stop_request` | 기사 한 명의 중지 시도 | 기사중지요청 | central_account | 시도 누계 |
 | `tenant_followup` | Tenant 반영 지점 | 지자체후속처리기록 | central_account | 관리 지역 수 |
 | `migration_check` | 기관 전체 확정본의 검사 | 기관별사전검사 | central_account | 기관별 확정본 수 |
@@ -330,7 +343,7 @@ erDiagram
 | [F-ACC-06](Account_기능명세서.md#f-acc-06--시민-비밀번호-재설정) | 시민 비밀번호 재설정 | account, citizen_profile, phone_challenge, recovery_code, session_sync, phone_key_epoch |
 | [F-ACC-07](Account_기능명세서.md#f-acc-07--비밀번호-변경) | 비밀번호 변경 | account, login_session, tenant_followup, session_sync |
 | [F-ACC-08](Account_기능명세서.md#f-acc-08--시민-내-정보-조회) | 시민 내 정보 조회 | account, citizen_profile, social_link, migration_source, migration_request, migration_guidance, migration_scope, guidance_member |
-| [F-ACC-09](Account_기능명세서.md#f-acc-09--시민-회원-탈퇴) | 시민 회원 탈퇴 | account, citizen_profile, social_link, social_ticket, security_ticket, recovery_code, used_refresh, signup_proof, first_login_application, login_session, withdrawal_request, migration_source, migration_request, migration_receipt, phone_challenge, session_sync, withdrawal_attempt |
+| [F-ACC-09](Account_기능명세서.md#f-acc-09--시민-회원-탈퇴) | 시민 회원 탈퇴 | account, citizen_profile, social_link, social_ticket, security_ticket, recovery_code, used_refresh, signup_proof, first_login_application, login_session, withdrawal_request, withdrawal_result_replay, withdrawal_replay_region, outbox_event, migration_source, migration_request, migration_receipt, phone_challenge, session_sync, withdrawal_attempt |
 | [F-ACC-10](Account_기능명세서.md#f-acc-10--탈퇴-결과-조회) | 탈퇴 결과 조회 | withdrawal_request |
 | [F-ACC-11](Account_기능명세서.md#f-acc-11--관리자-계정-발급) | 관리자 계정 발급 | account, staff_contact, staff_request, audit_receipt |
 | [F-ACC-12](Account_기능명세서.md#f-acc-12--관리자-계정-조회) | 관리자 계정 조회 | account, staff_contact |
@@ -347,7 +360,7 @@ erDiagram
 | [F-ACC-23](Account_기능명세서.md#f-acc-23--지자체-상태-변경-반영) | 지자체 상태 변경 반영 | account, staff_contact, login_session, driver_stop_request, tenant_followup, migration_source, migration_request, migration_guidance, audit_receipt, session_sync, migration_scope, guidance_member |
 | [F-ACC-24](Account_기능명세서.md#f-acc-24--미완료-가입만료-자료-정리) | 미완료 가입·만료 자료 정리 | account, citizen_profile, social_link, phone_challenge, signup_proof, withdrawal_request, migration_check, migration_source, migration_match, migration_request, migration_guidance, cleanup_run, auth_cleanup_retry, recovery_code, used_refresh, migration_agency, first_login_application, migration_scope, guidance_member |
 | [F-ACC-25](Account_기능명세서.md#f-acc-25--배송기사-계정-중지-결과-재확인) | 배송기사 계정 중지 결과 재확인 | account, driver_stop_request, cleanup_run, driver_stop_submission, manual_check, outbox_event |
-| [F-ACC-26](Account_기능명세서.md#f-acc-26--시민-탈퇴-결과-재확인) | 시민 탈퇴 결과 재확인 | account, citizen_profile, social_link, social_ticket, security_ticket, recovery_code, used_refresh, signup_proof, first_login_application, login_session, withdrawal_request, withdrawal_replay, migration_source, migration_request, migration_receipt, phone_challenge, cleanup_run, audit_receipt, session_sync, withdrawal_attempt, manual_check |
+| [F-ACC-26](Account_기능명세서.md#f-acc-26--시민-탈퇴-결과-재확인) | 시민 탈퇴 결과 재확인 | account, citizen_profile, social_link, social_ticket, security_ticket, recovery_code, used_refresh, signup_proof, first_login_application, login_session, withdrawal_request, withdrawal_result_replay, withdrawal_replay_region, outbox_event, withdrawal_replay, migration_source, migration_request, migration_receipt, phone_challenge, cleanup_run, audit_receipt, session_sync, withdrawal_attempt, manual_check |
 | [F-ACC-27](Account_기능명세서.md#f-acc-27--시민-소셜-계정-연결) | 시민 소셜 계정 연결 | account, social_link, social_ticket, login_session, audit_receipt, outbox_event |
 | [F-ACC-28](Account_기능명세서.md#f-acc-28--배송기사-사본-대조용-조회) | 배송기사 사본 대조용 조회 | account, staff_contact, driver_stop_request, session_sync |
 | [F-ACC-29](Account_기능명세서.md#f-acc-29--이관-회원-일괄-등록) | 이관 회원 일괄 등록 | account, citizen_profile, migration_check, migration_source, migration_match, migration_receipt, migration_request, migration_guidance, migration_agency, migration_scope, guidance_member, phone_key_epoch, first_login_application, signup_proof, phone_challenge |
@@ -1801,6 +1814,48 @@ F-ACC-32 시민 전화번호 변경, F-ACC-33 시민 계정 복구, F-ACC-34 복
 
 `AUTH` 회차는 정각마다 한 번 열고 최초 실행 시각을 `cutoff_at`으로 고정한다. 파기 후 남은 행의 키(`challenge_id` 또는 `proof_hash`)를 회차·종류와 함께 해시한다. 재처리 기록이 누락돼도 회차 기준 시각으로 원본을 다시 조회한다. 미처리 기록과 실제 파기 대상이 모두 없을 때만 완료한다.
 
+### 3.36 withdrawal_result_replay
+
+F-ACC-09 시민 회원 탈퇴와 F-ACC-26 시민 탈퇴 결과 재확인에서 결과·최초 아웃박스와 함께 기록한다(D-ACC-38). API-ACC-54 충돌 조치 이력(`withdrawal_replay`)과 분리한다.
+
+| 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
+|---|---|---|---|---|---|
+| withdrawal_id | varchar(40) | N | 없음 | 탈퇴 요청 번호 | 09·26 |
+| event_type | varchar(60) | N | 없음 | 원복 EV-ACC-03 또는 확정 EV-ACC-04 | 09·26 |
+| occurred_at | timestamptz | N | 없음 | 최초 원복 또는 확정 시각 | 09·26 |
+| payload | jsonb | N | 없음 | 최초 공통 통지 본문. 지역 참조 제외 | 09·26 |
+| last_round | integer | N | 0 | 마지막으로 아웃박스에 넣은 회차. 최초 0, 종료 9 | 26 |
+| next_replay_at | timestamptz | Y | 없음 | 다음 재전송 시각. 종료 시 NULL | 09·26 |
+| created_at | timestamptz | N | now() | 생성 시각 | 09·26 |
+| updated_at | timestamptz | N | now() | 최종 변경 시각 | 09·26 |
+
+| 구분 | 이름 | 정의 | 목적 | 근거 |
+|---|---|---|---|---|
+| PK | pk_withdrawal_result_replay | withdrawal_id | 한 요청에 진행 행 하나 | D-ACC-38 |
+| FK | fk_withdrawal_result_replay_request | withdrawal_id → withdrawal_request, ON DELETE RESTRICT | 원 요청 보존 | D-ACC-38 |
+| CHECK | ck_withdrawal_result_replay_payload | 회원·같은 요청 번호, 확정일 때만 최초 확정 시각 | 결과별 공통 본문 제한 | D-ACC-38 |
+| CHECK | ck_withdrawal_result_replay_round | 0~9회, 9회에서만 다음 시각 없음 | 회차 범위 | D-ACC-38 |
+| INDEX | ix_withdrawal_result_replay_due | (next_replay_at, withdrawal_id) WHERE next_replay_at IS NOT NULL | 도래한 요청 조회 | D-ACC-38 |
+
+### 3.37 withdrawal_replay_region
+
+EV-ACC-04의 최초 지역 통지에서 공통 본문에 없는 값만 남긴다. 재전송 때 `withdrawal_region_refs`를 다시 조회하지 않는다(D-ACC-51).
+
+| 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
+|---|---|---|---|---|---|
+| withdrawal_id | varchar(40) | N | 없음 | 탈퇴 요청 번호 | 09·26 |
+| tenant_id | varchar(3) | N | 없음 | 최초 발행 대상 지자체 | 09·26 |
+| account_request_ids | jsonb | N | 없음 | 해당 지역의 최초 계정 요청 번호 목록과 순서 | 09·26 |
+| created_at | timestamptz | N | now() | 생성 시각 | 09·26 |
+| updated_at | timestamptz | N | now() | 최종 변경 시각 | 09·26 |
+
+| 구분 | 이름 | 정의 | 목적 | 근거 |
+|---|---|---|---|---|
+| PK | pk_withdrawal_replay_region | (withdrawal_id, tenant_id) | 지역별 한 건 | D-ACC-51 |
+| FK | fk_withdrawal_replay_region_result | withdrawal_id → withdrawal_result_replay, ON DELETE RESTRICT | 공통 원본 보존 | D-ACC-51 |
+| CHECK | ck_withdrawal_replay_region_tenant | 000을 제외한 세 자리 숫자 | 지역 한정 | D-ACC-51 |
+| CHECK | ck_withdrawal_replay_region_refs | 비어 있지 않은 배열 | 최초 지역별 대상 유지 | D-ACC-51 |
+
 ## 4. 다른 서비스의 사본
 
 | 저장 위치 | 원본·ID | 수신·초기 조회 | 비교 기준 | 복구 |
@@ -1830,6 +1885,7 @@ F-ACC-32 시민 전화번호 변경, F-ACC-33 시민 계정 복구, F-ACC-34 복
 | 수신 또는 변경 | 중복·순서 판정 키 | 재처리 기준 |
 |---|---|---|
 | EV-TNT-02 | tenant_followup.tenant_id와 latest_no·applied_no | 적용 확정만 권한·종료 후속 처리 |
+| EV-ACC-03·04 | withdrawal_result_replay.withdrawal_id와 last_round | F-ACC-26 시민 탈퇴 결과 재확인 4단계에서 도래한 마지막 회차만 조건부 갱신한다. 최초 공통 통지와 해당 지역별 통지를 새 이벤트 번호로 같은 트랜잭션에서 아웃박스에 넣는다. |
 | F-ACC-11·13·14·16·18 | staff_request의 발급·변경 유일 키 | 동일 입력만 기존 계정 반환. 비밀번호 재노출 금지 |
 | F-ACC-17·25 | driver_stop_submission과 stop_id | 경합 제출을 한 중지 요청에 연결 |
 | EV-ACC-12 (안) | 지자체·회원 번호, `migration_request.first_login_event_id`·`first_login_completed_at` | 가입·기간 수신·기관 정정판과 권리 확인 후 대기 건 연결·PASS 확인·정상 전환 또는 이관 건 넘겨받기(F-ACC-32 A3·F-ACC-33)와 같은 트랜잭션에 건별 일치·만료 판정 후 완료 건이 있는 지자체마다 한 건 발행 대기 저장. 놓친 건은 integration이 API-ACC-62 재확인으로 복구 |
@@ -1860,6 +1916,7 @@ F-ACC-32 시민 전화번호 변경, F-ACC-33 시민 계정 복구, F-ACC-34 복
 | phone_challenge / recovery_code | 요청 5분·교체·사용·탈퇴 | 본문은 확인·만료 때 제거하고 한도 정산 후 요청 정리. 복구 코드는 사용·교체 시 검증값 폐기, 탈퇴 시 프로필보다 먼저 삭제 | D-ACC-58 |
 | driver_stop_submission / driver_stop_request | 관할이 접수 가능한 기간 | 재개 후에도 제출 근거 유지. 폐쇄 후 증빙 승인 시 매핑부터 삭제 | 부록 B.1 |
 | withdrawal_attempt / withdrawal_replay / manual_check | 미확정·분쟁·수동 복구 중 유지. 닫힌 수동 확인 건은 원 요청과 같은 기한까지 두고 원 요청과 함께 정리(D-ACC-52) | 원복·확정 이벤트 및 충돌 대조 후 시도와 재전송 기록부터 정리. 지연 응답은 재개 금지 | D-ACC-38·47 |
+| withdrawal_result_replay / withdrawal_replay_region | 원본 보존·파기 기준 미정. 합의 전 운영 저장과 재전송 모두 끔 | 9회 종료는 다음 회차만 중단한다. 기존 자료 소급 저장·자동 파기 없음 | D-ACC-38·51 |
 | guidance_member·migration_guidance → migration_request → migration_match | 보관 만료(개시 + 회원별 1년 또는 3년), 임의 연장 금지 | 안내부터 닫고 원본 참조의 자식부터 파기. 검사와 원천은 다른 참조 확인 후 제거. 늦은 원문은 폐쇄된 기관·검사에서 재등록 금지 | D-ACC-42·44·49 |
 | outbox_event / processed_event / idempotency_key | 공통 규격 10장 기한은 제안 | 처리 중 행 제외. 재수신 시 업무 키·버전·폐쇄 여부를 다시 검사한다. 확정 응답에서 비밀·단기 자격 제외 | 공통 규격 10장 |
 | account / login_session | 탈퇴 확정과 세션 종료 | 세션과 개인정보 제거 뒤 계정은 최소 비식별 키·확정 상태만 유지한다. 새 계정으로 과거 이력을 연결하지 않는다. 보관 근거와 기한 협의 | D-ACC-27·38 |

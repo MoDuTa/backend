@@ -13,6 +13,7 @@ import com.moduta.account.application.session.*;
 import com.moduta.account.application.signup.RegisterMigration;
 import com.moduta.account.application.withdrawal.*;
 import com.moduta.account.application.withdrawal.ApplyWithdrawal.*;
+import com.moduta.account.config.WithdrawalReplaySettings;
 import com.moduta.account.domain.*;
 import com.moduta.account.infra.client.*;
 import com.moduta.common.core.deployment.TenantId;
@@ -20,6 +21,7 @@ import com.moduta.common.core.error.*;
 import com.moduta.common.core.idempotency.*;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
+import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
@@ -76,6 +78,12 @@ class CitizenWithdrawalIntegrationTest {
 
     @Autowired
     RecheckWithdrawals recheck;
+
+    @MockitoSpyBean
+    WithdrawalReplaySettings replaySettings;
+
+    @MockitoSpyBean
+    Outbox outbox;
 
     @Autowired
     StartSocialAuthorization start;
@@ -687,6 +695,102 @@ class CitizenWithdrawalIntegrationTest {
                 .isOne();
     }
 
+    @ParameterizedTest
+    @CsvSource({"CONFIRMED,EV-ACC-04", "RESTORED,EV-ACC-03"})
+    @DisplayName("F-ACC-26 4단계 자동 재전송 적용 전에는 두 작업기가 실행돼도 완료 건을 재판정하거나 통지를 추가하지 않는다")
+    void completedWithdrawal(String status, String type) {
+        if (status.equals("RESTORED")) reject("FEE_PENDING");
+        var result = apply.execute(user, command(token()));
+        assertThat(result.status()).isEqualTo(status);
+        String decision = """
+                SELECT jsonb_build_array(withdrawal_id, account_id, status, confirmed_at, reject_reason,
+                    rental_lock, billing_lock, check_count, next_check_at) FROM withdrawal_request
+                """;
+        String notice = "SELECT to_jsonb(e) FROM outbox_event e WHERE event_type IN ('EV-ACC-03','EV-ACC-04')";
+        var original = text(decision);
+        assertThat(jdbc.sql("""
+                UPDATE outbox_event SET status='SENT',sent_at=occurred_at,next_attempt_at=NULL,attempt_count=1
+                WHERE event_type=? AND payload->>'withdrawalRequestId'=?
+                """).params(type, result.withdrawalRequestId()).update())
+                .isOne();
+        var sent = text(notice);
+        clearInvocations(rental, billing);
+
+        assertThat(replaySettings.captureEnabled()).isFalse();
+        assertThat(replaySettings.dispatchEnabled()).isFalse();
+        assertThat(count("withdrawal_result_replay")).isZero();
+        assertThat(count("withdrawal_replay_region")).isZero();
+        doReturn(true).when(replaySettings).dispatchEnabled();
+        now = now.plusSeconds(600);
+        assertThat(ConcurrentCalls.twice(() -> {
+                    recheck.execute();
+                    return true;
+                }))
+                .allSatisfy(outcome -> assertThat(outcome.error()).isNull());
+        now = now.plusSeconds(3000);
+        recheck.execute();
+        verifyNoInteractions(rental, billing);
+        assertThat(text(decision)).isEqualTo(original);
+        assertThat(count("manual_check")).isZero();
+        assertThat(count("withdrawal_replay")).isZero();
+        assertThat(jdbc.sql(notice).query(String.class).list()).containsExactly(sent);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CONFIRMED,EV-ACC-04", "RESTORED,EV-ACC-03"})
+    @DisplayName("F-ACC-09·26 D-ACC-38 최초 결과와 발생 시각을 보존하고 두 작업기가 9회만 새 번호로 통지한다")
+    void replayCompleted(String status, String type) {
+        doReturn(true).when(replaySettings).captureEnabled();
+        if (status.equals("RESTORED")) reject("FEE_PENDING");
+        var result = apply.execute(user, command(token()));
+        assertThat(result.status()).isEqualTo(status);
+        var original = text("SELECT to_jsonb(w) FROM withdrawal_request w");
+        var completed = now;
+        clearInvocations(rental, billing);
+        now = completed.plusSeconds(600);
+        recheck.execute();
+        assertThat(count("withdrawal_result_replay WHERE last_round=0")).isOne();
+        doReturn(true).when(replaySettings).dispatchEnabled();
+        for (int round = 1; round <= 9; round++) {
+            var due = round == 1
+                    ? completed.plusSeconds(600)
+                    : completed.plusSeconds(3600).plus(Duration.ofDays(round - 2L));
+            now = due.minusMillis(1);
+            recheck.execute();
+            assertThat(count("outbox_event WHERE event_type IN ('EV-ACC-03','EV-ACC-04')"))
+                    .isEqualTo(round);
+            now = due;
+            assertThat(ConcurrentCalls.twice(() -> {
+                        recheck.execute();
+                        return true;
+                    }))
+                    .allSatisfy(outcome -> assertThat(outcome.error()).isNull());
+            assertThat(count("outbox_event WHERE event_type IN ('EV-ACC-03','EV-ACC-04')"))
+                    .isEqualTo(round + 1);
+        }
+        now = now.plus(Duration.ofDays(2));
+        recheck.execute();
+        assertThat(count("withdrawal_result_replay WHERE last_round=9 AND next_replay_at IS NULL"))
+                .isOne();
+        assertThat(count("withdrawal_replay_region")).isZero();
+        assertThat(count("withdrawal_replay")).isZero();
+        assertThat(count("manual_check")).isZero();
+        assertThat(text("SELECT to_jsonb(w) FROM withdrawal_request w")).isEqualTo(original);
+        assertThat(text(
+                        """
+            SELECT count(DISTINCT e.event_id) FROM outbox_event e, withdrawal_result_replay r
+            WHERE e.event_type=? AND r.event_type=e.event_type AND e.occurred_at=r.occurred_at
+              AND e.payload=r.payload AND e.message_key='alice' AND e.tenant_id IS NULL
+              AND e.schema_version=1 AND e.topic=?
+            """,
+                        type,
+                        status.equals("RESTORED")
+                                ? "central.account.withdrawal-canceled"
+                                : "central.account.withdrawal-confirmed"))
+                .isEqualTo("10");
+        verifyNoInteractions(rental, billing);
+    }
+
     @Test
     @DisplayName("F-ACC-26 E1 Billing NOT_LOCKED 10회 뒤 미확정 건과 ROOT 경보를 한 번만 함께 기록한다")
     void exhausted() {
@@ -746,6 +850,8 @@ class CitizenWithdrawalIntegrationTest {
     @Sql("/sql/migration/registrations.sql")
     @DisplayName("F-ACC-09·26 D-ACC-51 확정 롤백 뒤 재시작해도 최초 확정 원본과 지자체마다 해당 요청만 한 번 기록한다")
     void regions() {
+        doReturn(true).when(replaySettings).captureEnabled();
+        doReturn(true).when(replaySettings).dispatchEnabled();
         jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 year'")
                 .update();
         jdbc.sql(
@@ -773,6 +879,8 @@ class CitizenWithdrawalIntegrationTest {
         assertThat(count("outbox_event WHERE event_type IN ('EV-ACC-02','EV-ACC-04')"))
                 .isZero();
         assertThat(count("citizen_profile WHERE account_id='pending'")).isOne();
+        assertThat(count("withdrawal_result_replay")).isZero();
+        assertThat(count("withdrawal_replay_region")).isZero();
         advance();
         recheck.execute();
         assertThat(find.execute(token).status()).isEqualTo("CONFIRMED");
@@ -795,5 +903,39 @@ class CitizenWithdrawalIntegrationTest {
                         count(
                                 "outbox_event WHERE event_type='EV-ACC-04' AND tenant_id IS NULL AND NOT jsonb_exists(payload,'accountRequestIds')"))
                 .isOne();
+        assertThat(count("withdrawal_replay_region")).isEqualTo(2);
+        String contents = """
+                SELECT jsonb_agg(jsonb_build_array(event_type,topic,message_key,tenant_id,payload,occurred_at,schema_version)
+                    ORDER BY topic) FROM outbox_event WHERE event_type IN ('EV-ACC-03','EV-ACC-04')
+                """;
+        var first = text(contents);
+        var originalIds = jdbc.sql("SELECT event_id FROM outbox_event WHERE event_type='EV-ACC-04'")
+                .query(UUID.class)
+                .list();
+        // 발송 완료 행이 정리되고 원천 조회 결과가 달라져도 최초 대상과 내용만 쓴다.
+        jdbc.sql("DELETE FROM outbox_event WHERE event_type='EV-ACC-04'").update();
+        jdbc.sql("DELETE FROM migration_receipt WHERE request_id='extra' AND tenant_id='001'")
+                .update();
+        assertThat(count("withdrawal_region_refs WHERE 'extra'=ANY(account_request_ids)"))
+                .isZero();
+        now = now.plus(Duration.ofDays(3)).plusSeconds(3600);
+        clearInvocations(rental, billing);
+        doThrow(new IllegalStateException("fixture"))
+                .when(outbox)
+                .add(argThat(event -> event.topic().equals("withdrawal-confirmed-region-002")));
+        recheck.execute();
+        assertThat(count("withdrawal_result_replay WHERE last_round=0")).isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-04'")).isZero();
+        reset(outbox);
+        recheck.execute();
+        recheck.execute();
+        assertThat(count("withdrawal_result_replay WHERE last_round=5")).isOne();
+        assertThat(text(contents)).isEqualTo(first);
+        assertThat(jdbc.sql("SELECT event_id FROM outbox_event WHERE event_type='EV-ACC-04'")
+                        .query(UUID.class)
+                        .list())
+                .hasSize(3)
+                .doesNotContainAnyElementsOf(originalIds);
+        verifyNoInteractions(rental, billing);
     }
 }

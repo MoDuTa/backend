@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.moduta.account.application.manualcheck.AssignManualCheck;
 import com.moduta.account.application.port.Passwords;
 import com.moduta.account.application.staff.*;
+import com.moduta.account.application.withdrawal.RecheckWithdrawals;
 import com.moduta.account.infra.client.*;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.idempotency.IdempotencyKey;
@@ -15,6 +16,7 @@ import com.moduta.common.core.idempotency.RequestActor;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.common.persistence.testing.ConcurrentCalls;
 import java.io.IOException;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -24,8 +26,10 @@ import java.util.Map;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
@@ -34,11 +38,19 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-ACC-26 시민 탈퇴 결과 재확인 A2. PostgreSQL의 수동 이관부터 API-ACC-75의 확정 응답까지 확인한다. */
+@TestPropertySource(
+        properties = {
+            "moduta.account.withdrawal-replay.capture-enabled=true",
+            "moduta.account.withdrawal-replay.dispatch-enabled=true"
+        })
 class ManualWithdrawalRecheckIntegrationTest extends ManualRecheckSupport {
     private static final String REASON = "서비스 복구 뒤 잠금 확인";
 
     @Autowired
     AssignManualCheck assign;
+
+    @Autowired
+    RecheckWithdrawals scheduled;
 
     @Autowired
     JsonMapper json;
@@ -196,6 +208,57 @@ class ManualWithdrawalRecheckIntegrationTest extends ManualRecheckSupport {
         assertThat(events("EV-ACC-02")).isOne();
         audit("SUCCESS");
         calls(1, 1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CONFIRMED,SENT", "CONFIRMED,FAILED", "RESTORED,SENT", "RESTORED,FAILED"})
+    @DisplayName("F-ACC-26 A2 API-ACC-75 완료 응답을 동시에 재조회해도 발송 완료·실패한 통지를 다시 보내지 않는다")
+    void readCompletedResult(String result, String delivery) throws Exception {
+        boolean confirmed = result.equals("CONFIRMED");
+        if (!confirmed) {
+            doReturn(ApiResponse.of(new RentalWithdrawalClient.Reply("REJECTED", "FEE_PENDING", false, null)))
+                    .when(rental)
+                    .lock(anyString(), any());
+        }
+        var first = data(runCheck()
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value(result)));
+        assertThat(jdbc.sql("""
+                UPDATE outbox_event SET status=?, next_attempt_at=NULL,
+                    sent_at=CASE WHEN ?='SENT' THEN occurred_at END, attempt_count=?
+                WHERE event_type=? AND payload->>'withdrawalRequestId'=?
+                """)
+                        .params(
+                                delivery,
+                                delivery,
+                                delivery.equals("SENT") ? 1 : 10,
+                                confirmed ? "EV-ACC-04" : "EV-ACC-03",
+                                origin)
+                        .update())
+                .isOne();
+        String before = value("SELECT jsonb_agg(e ORDER BY event_id) FROM outbox_event e");
+        String source = value("SELECT to_jsonb(r) FROM withdrawal_result_replay r");
+        now = now.plusSeconds(3600);
+        assertThat(ConcurrentCalls.twice(() -> data(runCheck().andExpect(status().isOk()))))
+                .allSatisfy(outcome -> {
+                    assertThat(outcome.error()).isNull();
+                    assertThat(outcome.value()).isEqualTo(first);
+                });
+        assertThat(value("SELECT jsonb_agg(e ORDER BY event_id) FROM outbox_event e"))
+                .isEqualTo(before);
+        assertThat(value("SELECT count(*) FROM withdrawal_replay")).isEqualTo("0");
+        assertThat(value("SELECT to_jsonb(r) FROM withdrawal_result_replay r")).isEqualTo(source);
+        scheduled.execute();
+        scheduled.execute();
+        assertThat(value("SELECT last_round FROM withdrawal_result_replay")).isEqualTo("2");
+        assertThat(value("""
+                SELECT count(DISTINCT e.event_id) FROM outbox_event e JOIN withdrawal_result_replay r
+                ON e.event_type=r.event_type AND e.payload=r.payload AND e.occurred_at=r.occurred_at
+                """)).isEqualTo("2");
+        assertThat(data(runCheck().andExpect(status().isOk()))).isEqualTo(first);
+        assertThat(events("EV-ACC-03") + events("EV-ACC-04")).isEqualTo(2);
+        assertCount(operator, check, "CLOSED", 1);
+        calls(1, confirmed ? 1 : 0);
     }
 
     @ParameterizedTest
@@ -418,6 +481,7 @@ class ManualWithdrawalRecheckIntegrationTest extends ManualRecheckSupport {
         assertThat(value("SELECT count(*) FROM idempotency_key WHERE response_status IS NOT NULL"))
                 .isEqualTo("0");
         assertThat(events("EV-ACC-04") + events("EV-ACC-02")).isZero();
+        assertThat(value("SELECT count(*) FROM withdrawal_result_replay")).isEqualTo("0");
         reset(outbox);
         runCheck().andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ACC_MANUAL_CHECK_IN_PROGRESS"));
         assertCount(operator, check, "OPEN", 0);

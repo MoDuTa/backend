@@ -1,6 +1,9 @@
 moduta:
   service-name: account
   account:
+    withdrawal-replay:
+      capture-enabled: false
+      dispatch-enabled: false
     sms-installation:
       enabled: false
   scope: CENTRAL
