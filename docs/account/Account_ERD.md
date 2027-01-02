@@ -905,7 +905,7 @@ D-ACC-08 · D-ACC-16 · D-ACC-29 · D-ACC-37 · D-ACC-48
 
 Tenant 반영 지점<br>
 F-ACC-07 · F-ACC-18 · F-ACC-20 · F-ACC-23 · F-ACC-29 · F-ACC-30<br>
-D-ACC-03 · D-ACC-05 · D-ACC-07 · D-ACC-36 · D-ACC-66 · D-ACC-67
+D-ACC-03 · D-ACC-05 · D-ACC-07 · D-ACC-36 · D-ACC-66 · D-ACC-67 · D-ACC-90
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 뜻·단위·원본 | 사용 기능¹ |
 |---|---|---|---|---|---|
@@ -915,7 +915,7 @@ D-ACC-03 · D-ACC-05 · D-ACC-07 · D-ACC-36 · D-ACC-66 · D-ACC-67
 | `is_ready_confirmed` | boolean | N | 없음 | 준비 전환 확인 | 07·18·20·23 |
 | `ended_at` | timestamptz | Y | 없음 | 실제 종료 시각 | 07·18·20·23 |
 | `service_opened_at` | timestamptz | Y | 없음 | 서비스 개시 시각. 첫 활성 적용 확정(EV-TNT-02)의 적용 시각을 한 번만 기록. 누락 시 하루 한 번 API-TNT-29의 `firstActivatedAt`으로만 복구. 이관 첫 로그인 허용과 회원별 보관 만료(개시 + 1년 또는 3년)의 기준 | 23·24·29·30 |
-| `pending_work` | jsonb | Y | 없음 | 미처리 후속 업무 참조 | 07·18·20·23 |
+| `pending_work` | jsonb | Y | 없음 | EV-ACC-07 보존·준비 확인·종료 재처리 중 하나. 완료 시 NULL (Account ERD 3.12, D-ACC-90) | 07·18·20·23 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 
@@ -926,6 +926,46 @@ D-ACC-03 · D-ACC-05 · D-ACC-07 · D-ACC-36 · D-ACC-66 · D-ACC-67
 | CHECK | `ck_tenant_followup_applied_no_range` | `CHECK (applied_no BETWEEN 0 AND 9007199254740991)` | 음수 차단 및 JSON 안전 범위 | 공통 규격 1·7.1 |
 | CHECK | `ck_tenant_followup_latest_no_range` | `CHECK (latest_no BETWEEN 0 AND 9007199254740991)` | 음수 차단 및 JSON 안전 범위 | 공통 규격 1·7.1 |
 | CHECK | `ck_tenant_followup_sequence` | `CHECK (latest_no>=applied_no)` | 같은 행의 값·상태 일관성 | D 03 · 검사식 제안 |
+
+**`pending_work` · F-ACC-23 지자체 상태 변경 반영(D-ACC-90)**
+
+할 일이 없으면 SQL `NULL`이다. 지자체마다 아래 세 상태 중 하나를 JSON 객체로 둔다. 해당하지 않는 키는 생략한다. 예정 등록·교체·취소는 `latest_no`만 갱신한다.
+
+| 상태 | 시작과 교체 | 완료 |
+|---|---|---|
+| 준비 통지 보존 | F-ACC-07 비밀번호 변경에서 지자체 MASTER의 최초 변경과 [EV-ACC-07](Account_API명세서.md#ev-acc-07)을 함께 기록한다. | 등록 대기(`REGISTERED`)이면 보존한다. 준비 확인이나 종료 작업을 기록할 때 객체 전체를 교체한다. |
+| 준비 확인 | 미종료·준비 미확인 상태에서 더 큰 적용 번호로 `READY`·`ACTIVE`·`PAUSED`를 반영하면 `{"ready":true}`로 교체한다. | 필요한 세션 승격과 함께 `is_ready_confirmed=true`, `pending_work=NULL`로 갱신한다. 이미 확인했으면 새 준비 작업을 만들지 않는다. |
+| 종료 처리 | 미종료 상태에서 더 큰 적용 번호로 `ENDED`를 반영하면 `ended_at`을 기록하고 `{"closing":true}`로 교체한다. | 해당 지자체의 MASTER·GENERAL·배송기사 중 중지 사유가 `TERMINATED`가 아닌 계정(NULL 포함)이 0건이고 마감 갱신까지 성공하면 `pending_work=NULL`이 된다. |
+
+**준비 통지 보존 키**
+
+| 키 | JSON 자료형 | 기록·유지 조건 |
+|---|---|---|
+| `masterAccountId` | 문자열 | 필수. 통지 본문의 지자체 MASTER 계정 번호(`accountId`). 구버전 복구 때도 같은 계정인지 대조한다. |
+| `changedAt` | 시각 문자열 | 필수. 보존한 통지의 발생 시각(`occurred_at`). 구버전 원본을 찾을 때 최초 변경 시각을 쓰고, 새 통지로 복구하면 재변경 시각으로 바뀐다. |
+| `eventId` | UUID 문자열 | EV-ACC-07 번호. 원본 보존 시 필수. 구버전에서는 `topic`·`payload`와 함께 빠질 수 있다. |
+| `topic` | 문자열 | 통지의 실제 발행 토픽. 원본 보존 시 필수. |
+| `payload` | 객체 | 통지 본문 전체(`tenantId`, `accountId`, `changedAt`). 원본 보존 시 필수. |
+| `reconfirmedAt` | 시각 문자열 | 구버전에서 번호와 원본이 모두 없을 때만 같은 MASTER가 재발급받은 임시 비밀번호를 실제로 변경한 시각을 기록한다. 재발급만으로는 남지 않는다. 원본 또는 새 통지를 보존할 때 제거한다. |
+
+재발급 뒤 다시 변경해도 보존한 통지와 재시도 횟수는 유지한다. API-TNT-29 지자체 최신 상태 확인에서 등록 대기이면 더 큰 적용 번호를 먼저 반영한다. 응답의 적용 번호가 반영 후 `applied_no`와 같으면 같은 통지 번호·토픽·본문·발생 시각으로 다시 보낸다. 아웃박스에서 지워졌어도 보존한 값으로 복원한다.
+
+[구버전 준비 확인 대기 복구](Account_API명세서.md#acc-legacy-ready)에서는 번호가 없으면 재변경 때와 등록 대기 확인 때 지자체·MASTER·최초 변경 시각이 일치하는 아웃박스 원본을 먼저 찾는다. 한 건이면 그 통지를 보존하고, 여러 건이거나 조회 실패면 임의로 발행하지 않는다. 등록 대기 확인 때도 원본이 없고 `reconfirmedAt`이 있으며 같은 지자체 MASTER가 사용 상태이고 최초 변경을 마쳤을 때만 그 시각으로 한 번 새로 발행한다. 발행과 보존은 같은 트랜잭션에서 처리한다.
+
+**준비 확인·종료 처리와 재시도 키**
+
+| 키 | JSON 자료형 | 기록·유지 조건 |
+|---|---|---|
+| `ready` | 불리언 | 준비 확인 작업에만 `true`. 세션 승격 등이 남으면 유지한다. |
+| `closing` | 불리언 | 종료 처리에만 `true`. 계정별로 처리하고 마감할 때까지 유지한다. |
+| `attempts` | 정수 | 세 상태의 빠른 자동 재시도 횟수. 최초 통지에는 0을 기록한다. 구버전이나 객체 교체 직후에는 없을 수 있어 0으로 읽는다. 원본 조회 전에 1씩 올리며 최대 10회다. 일일 대조와 수동 요청은 횟수를 올리지 않는다. |
+| `alerted` | 불리언 | 종료 자동 재시도 10회 뒤에도 계정이 남으면 ROOT 경보(`ACC_TENANT_FOLLOWUP_FAILED`)를 한 번 아웃박스에 넣으면서 `true`를 기록한다. 준비 대기에는 없다. |
+| `manualRetryNo` | 정수 | 경보 뒤 수동 요청이 대기 중일 때만 있다. 대상은 실제 종료 적용 번호(`applied_no`)다. 복구 작업이 번호 일치를 확인하고 이 키만 지운 뒤 한 번 처리한다. |
+| `manualRevision` | 정수 | 수동 요청 순번. 첫 요청 전에는 생략하며 0으로 읽는다. 접수마다 1씩 올리고 소비 후에도 유지한다. 종료 마감 시 객체와 함께 없어진다. |
+
+10회 뒤에도 일일 대조는 계속한다. 준비 대기는 등록 대기 확인 시 같은 통지를 다시 보낸다. 경보가 난 종료 건은 일일 대조나 중복 이벤트로 재개하지 않는다.
+
+[수동 재처리 SQL](Account_API명세서.md#acc-close-retry)은 지자체와 종료 적용 번호가 일치하고 `ended_at`이 있으며 `closing=true`, `alerted=true`, `attempts >= 10`인 행에서 대기 요청이 없고 조회한 순번이 같을 때만 접수한다. 소비 후에도 횟수와 경보는 유지한다. 같은 종료 건 한 행에서 `queued`와 `closing`이 모두 NULL이고 `remaining`이 0일 때만 완료다. 실행이 끝나도 `closing`이 남으면 원인 조치 후 최신 순번으로 다시 요청한다. 남은 계정이 0건이면 마감만 다시 한다.
 
 <a id="acc-precheck-storage"></a>
 
